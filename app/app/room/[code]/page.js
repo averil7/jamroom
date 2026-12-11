@@ -1,0 +1,199 @@
+"use client";
+import { useEffect, useRef, useState, useCallback } from "react";
+import Link from "next/link";
+
+const I = {
+  play: <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>,
+  pause: <svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z" /></svg>,
+  next: <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6zm10-12h2v12h-2z" /></svg>,
+  prev: <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z" /></svg>,
+  vol: <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0014 7.97v8.05A4.5 4.5 0 0016.5 12z" /></svg>,
+};
+const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
+export default function Room({ params }) {
+  const code = params.code.toUpperCase();
+  const [room, setRoom] = useState({ queue: [], current: 0 });
+  const [missing, setMissing] = useState(false);
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState([]);
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [name, setName] = useState("");
+  const [playing, setPlaying] = useState(false);
+  const [pos, setPos] = useState(0);
+  const [dur, setDur] = useState(0);
+  const [vol, setVol] = useState(80);
+  const [copied, setCopied] = useState(false);
+  const player = useRef(null);
+  const ready = useRef(false);
+  const loaded = useRef(null);
+  const seeking = useRef(false);
+  const roomRef = useRef(room);
+  roomRef.current = room;
+
+  useEffect(() => { setName(localStorage.getItem("jr-name") || "Tamu" + Math.floor(Math.random() * 90 + 10)); }, []);
+
+  const send = useCallback(async (body) => {
+    const res = await fetch(`/api/room/${code}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (res.ok) setRoom(await res.json());
+  }, [code]);
+
+  useEffect(() => {
+    let stop = false;
+    const tick = async () => {
+      try {
+        const res = await fetch(`/api/room/${code}`, { cache: "no-store" });
+        if (res.status === 404) return setMissing(true);
+        if (res.ok && !stop) setRoom(await res.json());
+      } catch {}
+    };
+    tick();
+    const t = setInterval(tick, 2500);
+    return () => { stop = true; clearInterval(t); };
+  }, [code]);
+
+  useEffect(() => {
+    const init = () => {
+      player.current = new window.YT.Player("yt", {
+        height: "200", width: "200",
+        playerVars: { playsinline: 1, controls: 0, rel: 0 },
+        events: {
+          onReady: () => { ready.current = true; player.current.setVolume(80); sync(); },
+          onStateChange: (e) => {
+            setPlaying(e.data === 1 || e.data === 3);
+            if (e.data === 0) send({ action: "next", from: roomRef.current.current });
+          },
+        },
+      });
+    };
+    if (window.YT?.Player) init();
+    else {
+      window.onYouTubeIframeAPIReady = init;
+      const s = document.createElement("script");
+      s.src = "https://www.youtube.com/iframe_api";
+      document.body.appendChild(s);
+    }
+  }, [send]);
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (!ready.current || seeking.current) return;
+      setPos(player.current.getCurrentTime?.() || 0);
+      setDur(player.current.getDuration?.() || 0);
+    }, 500);
+    return () => clearInterval(t);
+  }, []);
+
+  function sync() {
+    if (!ready.current) return;
+    const cur = roomRef.current.queue[roomRef.current.current];
+    if (cur && loaded.current !== cur.id) { loaded.current = cur.id; player.current.loadVideoById(cur.vid); setPos(0); }
+    if (!cur) { loaded.current = null; player.current.stopVideo(); setPlaying(false); setPos(0); setDur(0); }
+  }
+  useEffect(sync, [room]);
+
+  const toggle = () => { if (!ready.current) return; playing ? player.current.pauseVideo() : player.current.playVideo(); };
+  const seek = (v) => { setPos(v); player.current?.seekTo(v, true); };
+  const changeVol = (v) => { setVol(v); player.current?.setVolume(v); };
+
+  async function search(e) {
+    e.preventDefault();
+    if (!q.trim()) return;
+    setLoading(true); setErr(""); setNote(""); setResults([]);
+    const res = await fetch(`/api/search?q=${encodeURIComponent(q.trim())}`);
+    const d = await res.json();
+    setLoading(false);
+    if (!res.ok) return setErr(d.error);
+    setResults(d.results); setNote(d.note || "");
+    if (!d.results.length) setErr("Tidak ada hasil.");
+  }
+  function add(item) {
+    localStorage.setItem("jr-name", name);
+    send({ action: "add", item, by: name });
+    setResults([]); setQ(""); setNote("");
+  }
+  function copy() { navigator.clipboard?.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+
+  if (missing) return <main className="wrap"><h1>Room tidak ada</h1><p className="lead">Room mungkin sudah kedaluwarsa.</p><Link className="btn" href="/">Kembali</Link></main>;
+  const cur = room.queue[room.current];
+  const pct = dur ? (pos / dur) * 100 : 0;
+  return (
+    <>
+      <main className="wrap">
+        <div className="bar">
+          <Link href="/" className="btn alt">Beranda</Link>
+          <div>
+            <span className="empty">{copied ? "Kode disalin" : "Kode room"} </span>
+            <span className="code" onClick={copy} title="Klik untuk menyalin">{code}</span>
+          </div>
+        </div>
+
+        <form onSubmit={search}>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Namamu" aria-label="Namamu" style={{ maxWidth: 220 }} />
+          <div className="search">
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Judul lagu, link YouTube, atau link Spotify" aria-label="Cari lagu" />
+            <button className="btn" disabled={loading}>{loading ? "Mencari…" : "Cari"}</button>
+          </div>
+        </form>
+        {err && <p className="err" role="alert">{err}</p>}
+        {note && <p className="empty">{note}</p>}
+        {results.length > 0 && (
+          <div className="panel" style={{ marginBottom: 20, padding: 8 }}>
+            {results.map((r) => (
+              <div className="row" key={r.vid}>
+                <img src={r.thumb} alt="" />
+                <div className="t"><b>{r.title}</b></div>
+                <button className="btn" onClick={() => add(r)}>Tambah</button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <h2 style={{ marginTop: 24 }}>Antrean · {room.queue.length} lagu</h2>
+        {room.queue.length === 0 && <p className="empty">Antrean masih kosong. Cari lagu lalu tekan Tambah.</p>}
+        {room.queue.map((s, i) => (
+          <div className={"row" + (i === room.current ? " cur" : "")} key={s.id}>
+            <span className="n">{i === room.current && playing ? "♪" : i + 1}</span>
+            <img src={s.thumb} alt="" />
+            <div className="t"><b>{s.title}</b><small>{i < room.current ? "Sudah diputar · " : ""}Ditambah {s.by}</small></div>
+            {i !== room.current && <button className="ghost" onClick={() => send({ action: "jump", index: i })}>Putar</button>}
+            <button className="ghost" onClick={() => send({ action: "remove", id: s.id })} aria-label={`Hapus ${s.title}`}>Hapus</button>
+          </div>
+        ))}
+        <p className="credit">Dibuat oleh <a href="https://www.instagram.com/rayhnr_" target="_blank" rel="noopener noreferrer">Rayhan (@rayhnr_)</a></p>
+      </main>
+
+      <div className="yt-hidden" aria-hidden="true"><div id="yt" /></div>
+
+      <footer className="player-bar">
+        <div className="np">
+          {cur ? <img src={cur.thumb} alt="" /> : <img alt="" />}
+          <div style={{ minWidth: 0 }}>
+            <b>{cur ? cur.title : "Belum ada lagu"}</b>
+            <small className="empty">{cur ? `Ditambah ${cur.by}` : "Tambahkan lagu untuk mulai"}</small>
+          </div>
+        </div>
+        <div className="ctrl">
+          <div className="btns">
+            <button className="ic" aria-label="Sebelumnya" disabled={room.current <= 0} onClick={() => send({ action: "jump", index: room.current - 1 })}>{I.prev}</button>
+            <button className="ic pp" aria-label={playing ? "Jeda" : "Putar"} disabled={!cur} onClick={toggle}>{playing ? I.pause : I.play}</button>
+            <button className="ic" aria-label="Berikutnya" disabled={!cur} onClick={() => send({ action: "next", from: room.current })}>{I.next}</button>
+          </div>
+          <div className="seek">
+            <span>{fmt(pos)}</span>
+            <input type="range" min="0" max={dur || 1} step="1" value={Math.min(pos, dur || 1)} style={{ "--p": pct + "%" }} aria-label="Posisi lagu" disabled={!cur}
+              onPointerDown={() => (seeking.current = true)} onPointerUp={() => (seeking.current = false)}
+              onChange={(e) => seek(+e.target.value)} />
+            <span>{fmt(dur)}</span>
+          </div>
+        </div>
+        <div className="vol">
+          <span className="ic">{I.vol}</span>
+          <input type="range" min="0" max="100" value={vol} style={{ "--p": vol + "%" }} aria-label="Volume" onChange={(e) => changeVol(+e.target.value)} />
+        </div>
+      </footer>
+    </>
+  );
+}
