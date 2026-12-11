@@ -162,7 +162,6 @@ export default function Room({ params }) {
             <button className="ghost" onClick={() => send({ action: "remove", id: s.id })} aria-label={`Hapus ${s.title}`}>Hapus</button>
           </div>
         ))}
-        <p className="credit">Dibuat oleh <a href="https://www.instagram.com/rayhnr_" target="_blank" rel="noopener noreferrer">Rayhan (@rayhnr_)</a></p>
       </main>
 
       <div className="yt-hidden" aria-hidden="true"><div id="yt" /></div>
