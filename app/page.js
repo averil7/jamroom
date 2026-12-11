@@ -37,7 +37,7 @@ export default function Home() {
         <form className="panel" onSubmit={join}>
           <h2>Gabung dengan kode</h2>
           <input value={code} onChange={(e) => setCode(e.target.value.replace(/[^a-zA-Z0-9]/g, "").slice(0, 6).toUpperCase())} placeholder="Contoh: K7M2QX" aria-label="Kode room" />
-          <button className="btn pink" disabled={code.length !== 6}>Gabung room</button>
+          <button className="btn" disabled={code.length !== 6}>Gabung room</button>
         </form>
       </div>
       {err && <p className="err" role="alert">{err}</p>}
