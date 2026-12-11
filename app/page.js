@@ -41,6 +41,7 @@ export default function Home() {
         </form>
       </div>
       {err && <p className="err" role="alert">{err}</p>}
+      <p className="credit">Dibuat oleh <a href="https://www.instagram.com/rayhnr_" target="_blank" rel="noopener noreferrer">Rayhan (@rayhnr_)</a></p>
     </main>
   );
 }

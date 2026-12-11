@@ -1,5 +1,5 @@
 import "./globals.css";
-export const metadata = { title: "Jamroom — putar musik bareng", description: "Buat room, bagikan kode, dan susun playlist bersama." };
+export const metadata = { title: "Jamroom — putar musik bareng", authors: [{ name: "Rayhan" }], description: "Buat room, bagikan kode, dan susun playlist bersama." };
 export default function RootLayout({ children }) {
   return (
     <html lang="id">
