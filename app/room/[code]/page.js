@@ -9,6 +9,9 @@ const I = {
   prev: <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z" /></svg>,
   vol: <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0014 7.97v8.05A4.5 4.5 0 0016.5 12z" /></svg>,
 };
+// Jeda pengecekan playlist (milidetik). Naikkan angkanya untuk menghemat kuota Redis.
+const POLL_ACTIVE = 5000;
+const POLL_HIDDEN = 30000;
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 export default function Room({ params }) {
@@ -41,17 +44,22 @@ export default function Room({ params }) {
   }, [code]);
 
   useEffect(() => {
-    let stop = false;
+    let stop = false, running = false, timer;
     const tick = async () => {
+      if (running) return;
+      running = true;
       try {
         const res = await fetch(`/api/room/${code}`, { cache: "no-store" });
-        if (res.status === 404) return setMissing(true);
+        if (res.status === 404) { running = false; return setMissing(true); }
         if (res.ok && !stop) setRoom(await res.json());
       } catch {}
+      running = false;
+      if (!stop) timer = setTimeout(tick, document.hidden ? POLL_HIDDEN : POLL_ACTIVE);
     };
+    const onVis = () => { if (!document.hidden) { clearTimeout(timer); tick(); } };
+    document.addEventListener("visibilitychange", onVis);
     tick();
-    const t = setInterval(tick, 2500);
-    return () => { stop = true; clearInterval(t); };
+    return () => { stop = true; clearTimeout(timer); document.removeEventListener("visibilitychange", onVis); };
   }, [code]);
 
   useEffect(() => {
