@@ -12,7 +12,7 @@ const I = {
 };
 // Jeda pengecekan playlist (milidetik). Naikkan angkanya untuk menghemat kuota Redis.
 const POLL_ACTIVE = 5000;
-const POLL_HIDDEN = 30000;
+const POLL_HIDDEN = 20000;
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 export default function Room({ params }) {
