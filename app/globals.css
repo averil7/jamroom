@@ -45,3 +45,8 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
 @media(max-width:760px){.player-bar{grid-template-columns:1fr;gap:6px}.vol{display:none}.np img{width:40px;height:40px}}
 .credit{margin-top:40px;color:var(--muted);font-size:.85rem;text-align:center}
 .credit a{color:#fff;text-decoration:underline;text-underline-offset:3px}.credit a:hover{color:var(--green)}
+.credit.top{margin:0;flex:1;text-align:left}
+
+.filter{display:flex;align-items:center;gap:8px;margin-bottom:8px}.filter input{margin:0}
+.to-top{position:fixed;right:20px;bottom:120px;width:44px;height:44px;border-radius:50%;border:0;background:var(--green);color:#000;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.5);z-index:6}
+.to-top:hover{transform:scale(1.08)}.to-top:focus-visible{outline:2px solid #fff;outline-offset:2px}

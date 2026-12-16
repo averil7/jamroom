@@ -7,11 +7,12 @@ const I = {
   pause: <svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z" /></svg>,
   next: <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6zm10-12h2v12h-2z" /></svg>,
   prev: <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z" /></svg>,
+  shuffle: <svg viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04z" /></svg>,
   vol: <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0014 7.97v8.05A4.5 4.5 0 0016.5 12z" /></svg>,
 };
 // Jeda pengecekan playlist (milidetik). Naikkan angkanya untuk menghemat kuota Redis.
 const POLL_ACTIVE = 5000;
-const POLL_HIDDEN = 15000;
+const POLL_HIDDEN = 30000;
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 export default function Room({ params }) {
@@ -29,6 +30,8 @@ export default function Room({ params }) {
   const [dur, setDur] = useState(0);
   const [vol, setVol] = useState(80);
   const [copied, setCopied] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [showTop, setShowTop] = useState(false);
   const player = useRef(null);
   const ready = useRef(false);
   const loaded = useRef(null);
@@ -94,6 +97,13 @@ export default function Room({ params }) {
     return () => clearInterval(t);
   }, []);
 
+  useEffect(() => {
+    const onScroll = () => setShowTop(window.scrollY > 400);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
   function sync() {
     if (!ready.current) return;
     const cur = roomRef.current.queue[roomRef.current.current];
@@ -127,6 +137,8 @@ export default function Room({ params }) {
   if (missing) return <main className="wrap"><h1>Room tidak ada</h1><p className="lead">Room mungkin sudah kedaluwarsa.</p><Link className="btn" href="/">Kembali</Link></main>;
   const cur = room.queue[room.current];
   const pct = dur ? (pos / dur) * 100 : 0;
+  const kw = filter.trim().toLowerCase();
+  const shown = room.queue.map((song, idx) => ({ song, idx })).filter(({ song }) => !kw || song.title.toLowerCase().includes(kw) || (song.by || "").toLowerCase().includes(kw));
   return (
     <>
       <main className="wrap">
@@ -159,9 +171,19 @@ export default function Room({ params }) {
           </div>
         )}
 
-        <h2 style={{ marginTop: 24 }}>Antrean · {room.queue.length} lagu</h2>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 24, marginBottom: 8 }}>
+          <h2 style={{ margin: 0 }}>Antrean · {room.queue.length} lagu</h2>
+          <button className="btn alt" disabled={room.queue.length < 2} onClick={() => send({ action: "shuffle" })}>Acak</button>
+        </div>
         {room.queue.length === 0 && <p className="empty">Antrean masih kosong. Cari lagu lalu tekan Tambah.</p>}
-        {room.queue.map((s, i) => (
+        {room.queue.length > 0 && (
+          <div className="filter">
+            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Cari lagu di antrean…" aria-label="Cari lagu di antrean" />
+            {filter && <button className="ghost" onClick={() => setFilter("")} aria-label="Hapus pencarian">Hapus</button>}
+          </div>
+        )}
+        {kw && <p className="empty">{shown.length} dari {room.queue.length} lagu cocok{shown.length === 0 ? ". Tidak ada lagu yang cocok." : ""}</p>}
+        {shown.map(({ song: s, idx: i }) => (
           <div className={"row" + (i === room.current ? " cur" : "")} key={s.id}>
             <span className="n">{i === room.current && playing ? "♪" : i + 1}</span>
             <img src={s.thumb} alt="" />
@@ -171,6 +193,12 @@ export default function Room({ params }) {
           </div>
         ))}
       </main>
+
+      {showTop && (
+        <button className="to-top" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} aria-label="Kembali ke atas" title="Kembali ke atas">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 7l-7 7 1.4 1.4L12 9.8l5.6 5.6L19 14z" /></svg>
+        </button>
+      )}
 
       <div className="yt-hidden" aria-hidden="true"><div id="yt" /></div>
 
@@ -184,6 +212,7 @@ export default function Room({ params }) {
         </div>
         <div className="ctrl">
           <div className="btns">
+            <button className="ic" aria-label="Acak antrean" title="Acak antrean" disabled={room.queue.length < 2} onClick={() => send({ action: "shuffle" })}>{I.shuffle}</button>
             <button className="ic" aria-label="Sebelumnya" disabled={room.current <= 0} onClick={() => send({ action: "jump", index: room.current - 1 })}>{I.prev}</button>
             <button className="ic pp" aria-label={playing ? "Jeda" : "Putar"} disabled={!cur} onClick={toggle}>{playing ? I.pause : I.play}</button>
             <button className="ic" aria-label="Berikutnya" disabled={!cur} onClick={() => send({ action: "next", from: room.current })}>{I.next}</button>

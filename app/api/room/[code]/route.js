@@ -20,6 +20,13 @@ export async function POST(req, { params }) {
     if (b.from === room.current) room.current = Math.min(room.current + 1, q.length);
   } else if (b.action === "jump") {
     if (b.index >= 0 && b.index < q.length) room.current = b.index;
+  } else if (b.action === "shuffle") {
+    const done = room.current >= q.length;
+    const head = done ? [] : q.slice(0, room.current + 1);
+    const tail = done ? q.slice() : q.slice(room.current + 1);
+    for (let i = tail.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [tail[i], tail[j]] = [tail[j], tail[i]]; }
+    room.queue = [...head, ...tail];
+    if (done) room.current = 0;
   } else if (b.action === "remove") {
     const i = q.findIndex((x) => x.id === b.id);
     if (i >= 0) { q.splice(i, 1); if (i < room.current) room.current--; }
