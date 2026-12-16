@@ -12,7 +12,7 @@ const I = {
 };
 // Jeda pengecekan playlist (milidetik). Naikkan angkanya untuk menghemat kuota Redis.
 const POLL_ACTIVE = 5000;
-const POLL_HIDDEN = 20000;
+const POLL_HIDDEN = 30000;
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 export default function Room({ params }) {
@@ -32,10 +32,13 @@ export default function Room({ params }) {
   const [copied, setCopied] = useState(false);
   const [filter, setFilter] = useState("");
   const [showTop, setShowTop] = useState(false);
+  const [dragId, setDragId] = useState(null);
+  const [overId, setOverId] = useState(null);
   const player = useRef(null);
   const ready = useRef(false);
   const loaded = useRef(null);
   const seeking = useRef(false);
+  const listRef = useRef(null);
   const roomRef = useRef(room);
   roomRef.current = room;
 
@@ -97,13 +100,6 @@ export default function Room({ params }) {
     return () => clearInterval(t);
   }, []);
 
-  useEffect(() => {
-    const onScroll = () => setShowTop(window.scrollY > 400);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
-
   function sync() {
     if (!ready.current) return;
     const cur = roomRef.current.queue[roomRef.current.current];
@@ -132,6 +128,16 @@ export default function Room({ params }) {
     send({ action: "add", item, by: name });
     setResults([]); setQ(""); setNote("");
   }
+  function move(id, to) {
+    const q2 = roomRef.current.queue.slice();
+    const from = q2.findIndex((x) => x.id === id);
+    if (from < 0 || to < 0 || to >= q2.length || from === to) return;
+    const curId = q2[roomRef.current.current]?.id;
+    const [item] = q2.splice(from, 1);
+    q2.splice(to, 0, item);
+    setRoom({ queue: q2, current: curId ? q2.findIndex((x) => x.id === curId) : roomRef.current.current });
+    send({ action: "move", id, to });
+  }
   function copy() { navigator.clipboard?.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 1500); }
 
   if (missing) return <main className="wrap"><h1>Room tidak ada</h1><p className="lead">Room mungkin sudah kedaluwarsa.</p><Link className="btn" href="/">Kembali</Link></main>;
@@ -141,7 +147,7 @@ export default function Room({ params }) {
   const shown = room.queue.map((song, idx) => ({ song, idx })).filter(({ song }) => !kw || song.title.toLowerCase().includes(kw) || (song.by || "").toLowerCase().includes(kw));
   return (
     <>
-      <main className="wrap">
+      <main className="wrap room">
         <div className="bar">
           <Link href="/" className="btn alt">Beranda</Link>
           <div>
@@ -160,7 +166,7 @@ export default function Room({ params }) {
         {err && <p className="err" role="alert">{err}</p>}
         {note && <p className="empty">{note}</p>}
         {results.length > 0 && (
-          <div className="panel" style={{ marginBottom: 20, padding: 8 }}>
+          <div className="panel results">
             {results.map((r) => (
               <div className="row" key={r.vid}>
                 <img src={r.thumb} alt="" />
@@ -171,7 +177,8 @@ export default function Room({ params }) {
           </div>
         )}
 
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 24, marginBottom: 8 }}>
+        <section className="queue">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
           <h2 style={{ margin: 0 }}>Antrean · {room.queue.length} lagu</h2>
           <button className="btn alt" disabled={room.queue.length < 2} onClick={() => send({ action: "shuffle" })}>Acak</button>
         </div>
@@ -183,19 +190,36 @@ export default function Room({ params }) {
           </div>
         )}
         {kw && <p className="empty">{shown.length} dari {room.queue.length} lagu cocok{shown.length === 0 ? ". Tidak ada lagu yang cocok." : ""}</p>}
+        <div className="qlist" ref={listRef} onScroll={(e) => setShowTop(e.currentTarget.scrollTop > 400)}>
         {shown.map(({ song: s, idx: i }) => (
-          <div className={"row" + (i === room.current ? " cur" : "")} key={s.id}>
+          <div
+            className={"row" + (i === room.current ? " cur" : "") + (overId === s.id && dragId !== s.id ? " over" : "")}
+            key={s.id}
+            draggable={!kw}
+            onDragStart={(e) => { setDragId(s.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", s.id); }}
+            onDragOver={(e) => { if (dragId) { e.preventDefault(); if (overId !== s.id) setOverId(s.id); } }}
+            onDrop={(e) => { e.preventDefault(); if (dragId && dragId !== s.id) move(dragId, i); setDragId(null); setOverId(null); }}
+            onDragEnd={() => { setDragId(null); setOverId(null); }}
+          >
+            {!kw && <span className="grip" title="Seret untuk memindahkan" aria-hidden="true">⠿</span>}
             <span className="n">{i === room.current && playing ? "♪" : i + 1}</span>
-            <img src={s.thumb} alt="" />
+            <img src={s.thumb} alt="" draggable={false} />
             <div className="t"><b>{s.title}</b><small>{i < room.current ? "Sudah diputar · " : ""}Ditambah {s.by}</small></div>
             {i !== room.current && <button className="ghost" onClick={() => send({ action: "jump", index: i })}>Putar</button>}
+            {room.current < room.queue.length && i !== room.current && i !== room.current + 1 && (
+              <button className="ghost" title="Putar setelah lagu ini" onClick={() => move(s.id, i < room.current ? room.current : room.current + 1)}>Berikutnya</button>
+            )}
+            {!kw && <button className="ghost" aria-label={`Naikkan ${s.title}`} disabled={i === 0} onClick={() => move(s.id, i - 1)}>▲</button>}
+            {!kw && <button className="ghost" aria-label={`Turunkan ${s.title}`} disabled={i === room.queue.length - 1} onClick={() => move(s.id, i + 1)}>▼</button>}
             <button className="ghost" onClick={() => send({ action: "remove", id: s.id })} aria-label={`Hapus ${s.title}`}>Hapus</button>
           </div>
         ))}
+        </div>
+        </section>
       </main>
 
       {showTop && (
-        <button className="to-top" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} aria-label="Kembali ke atas" title="Kembali ke atas">
+        <button className="to-top" onClick={() => listRef.current?.scrollTo({ top: 0, behavior: "smooth" })} aria-label="Kembali ke atas" title="Kembali ke atas">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 7l-7 7 1.4 1.4L12 9.8l5.6 5.6L19 14z" /></svg>
         </button>
       )}

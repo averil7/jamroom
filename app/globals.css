@@ -1,4 +1,4 @@
-:root{--bg:#121212;--panel:#181818;--hover:#262626;--ink:#fff;--muted:#a7a7a7;--green:#1ed760;--line:#2a2a2a}
+:root{--bar:96px;--bg:#121212;--panel:#181818;--hover:#262626;--ink:#fff;--muted:#a7a7a7;--green:#1ed760;--line:#2a2a2a}
 *{box-sizing:border-box}
 body{margin:0;background:linear-gradient(#2a2a45 0,#121212 340px) no-repeat,var(--bg);background-color:var(--bg);color:var(--ink);font-family:'Bricolage Grotesque',system-ui,sans-serif;line-height:1.5}
 button,input{font:inherit}
@@ -48,5 +48,17 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
 .credit.top{margin:0;flex:1;text-align:left}
 
 .filter{display:flex;align-items:center;gap:8px;margin-bottom:8px}.filter input{margin:0}
-.to-top{position:fixed;right:20px;bottom:120px;width:44px;height:44px;border-radius:50%;border:0;background:var(--green);color:#000;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.5);z-index:6}
+.to-top{position:fixed;right:20px;bottom:calc(var(--bar) + 16px);width:44px;height:44px;border-radius:50%;border:0;background:var(--green);color:#000;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.5);z-index:6}
 .to-top:hover{transform:scale(1.08)}.to-top:focus-visible{outline:2px solid #fff;outline-offset:2px}
+
+.room{height:100dvh;padding-bottom:calc(var(--bar) + 8px);display:flex;flex-direction:column;overflow:hidden}
+.room>*{flex:none}
+.room .queue{flex:1;min-height:140px;display:flex;flex-direction:column;overflow:hidden}
+.room .queue>*{flex:none}
+.room .queue .qlist{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4d4d4d transparent}
+.results{max-height:36vh;overflow-y:auto;margin-bottom:12px;padding:8px}
+@media(max-width:760px){:root{--bar:150px}}
+
+.row .grip{color:var(--muted);cursor:grab;width:14px;text-align:center;user-select:none}
+.row.over{box-shadow:inset 0 2px 0 var(--green)}
+.ghost:disabled{opacity:.3;cursor:default}.ghost:disabled:hover{color:var(--muted)}

@@ -27,6 +27,15 @@ export async function POST(req, { params }) {
     for (let i = tail.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [tail[i], tail[j]] = [tail[j], tail[i]]; }
     room.queue = [...head, ...tail];
     if (done) room.current = 0;
+  } else if (b.action === "move") {
+    const from = q.findIndex((x) => x.id === b.id);
+    if (from >= 0 && Number.isInteger(b.to)) {
+      const curId = q[room.current]?.id;
+      const to = Math.max(0, Math.min(b.to, q.length - 1));
+      const [item] = q.splice(from, 1);
+      q.splice(to, 0, item);
+      if (curId) room.current = q.findIndex((x) => x.id === curId);
+    }
   } else if (b.action === "remove") {
     const i = q.findIndex((x) => x.id === b.id);
     if (i >= 0) { q.splice(i, 1); if (i < room.current) room.current--; }
