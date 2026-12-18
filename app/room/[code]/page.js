@@ -34,6 +34,11 @@ export default function Room({ params }) {
   const [showTop, setShowTop] = useState(false);
   const [dragId, setDragId] = useState(null);
   const [overId, setOverId] = useState(null);
+  const [adminToken, setAdminToken] = useState("");
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [pw, setPw] = useState("");
+  const [adminErr, setAdminErr] = useState("");
+  const [notice, setNotice] = useState("");
   const player = useRef(null);
   const ready = useRef(false);
   const loaded = useRef(null);
@@ -41,13 +46,41 @@ export default function Room({ params }) {
   const listRef = useRef(null);
   const roomRef = useRef(room);
   roomRef.current = room;
+  const tokenRef = useRef("");
+  tokenRef.current = adminToken;
+  const isAdmin = !!adminToken;
+  const canControl = !room.locked || isAdmin;
+
+  useEffect(() => { setAdminToken(localStorage.getItem(`jr-admin-${code}`) || ""); }, [code]);
 
   useEffect(() => { setName(localStorage.getItem("jr-name") || "Tamu" + Math.floor(Math.random() * 90 + 10)); }, []);
 
   const send = useCallback(async (body) => {
-    const res = await fetch(`/api/room/${code}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const res = await fetch(`/api/room/${code}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, admin: tokenRef.current }) });
     if (res.ok) setRoom(await res.json());
+    else if (res.status === 403) {
+      const d = await res.json().catch(() => null);
+      if (d?.room) setRoom(d.room);
+      if (tokenRef.current) { localStorage.removeItem(`jr-admin-${code}`); setAdminToken(""); }
+      setNotice("Room dikunci. Hanya admin yang bisa melakukan ini.");
+      setTimeout(() => setNotice(""), 3500);
+    }
   }, [code]);
+
+  async function adminLogin(e) {
+    e.preventDefault(); setAdminErr("");
+    const res = await fetch(`/api/room/${code}/admin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "login", password: pw }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) return setAdminErr(d.error || "Gagal masuk");
+    localStorage.setItem(`jr-admin-${code}`, d.token);
+    setAdminToken(d.token); setAdminOpen(false); setPw("");
+  }
+  async function toggleLock() {
+    const res = await fetch(`/api/room/${code}/admin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: room.locked ? "unlock" : "lock", token: adminToken }) });
+    if (res.ok) setRoom((await res.json()).room);
+    else { localStorage.removeItem(`jr-admin-${code}`); setAdminToken(""); }
+  }
+  function adminLogout() { localStorage.removeItem(`jr-admin-${code}`); setAdminToken(""); }
 
   useEffect(() => {
     let stop = false, running = false, timer;
@@ -77,7 +110,7 @@ export default function Room({ params }) {
           onReady: () => { ready.current = true; player.current.setVolume(80); sync(); },
           onStateChange: (e) => {
             setPlaying(e.data === 1 || e.data === 3);
-            if (e.data === 0) send({ action: "next", from: roomRef.current.current });
+            if (e.data === 0) send({ action: "next", from: roomRef.current.current, auto: true });
           },
         },
       });
@@ -131,11 +164,11 @@ export default function Room({ params }) {
   function move(id, to) {
     const q2 = roomRef.current.queue.slice();
     const from = q2.findIndex((x) => x.id === id);
-    if (from < 0 || to < 0 || to >= q2.length || from === to) return;
+    if (!canControl || from < 0 || to < 0 || to >= q2.length || from === to) return;
     const curId = q2[roomRef.current.current]?.id;
     const [item] = q2.splice(from, 1);
     q2.splice(to, 0, item);
-    setRoom({ queue: q2, current: curId ? q2.findIndex((x) => x.id === curId) : roomRef.current.current });
+    setRoom({ ...roomRef.current, queue: q2, current: curId ? q2.findIndex((x) => x.id === curId) : roomRef.current.current });
     send({ action: "move", id, to });
   }
   function copy() { navigator.clipboard?.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 1500); }
@@ -150,12 +183,31 @@ export default function Room({ params }) {
       <main className="wrap room">
         <div className="bar">
           <Link href="/" className="btn alt">Beranda</Link>
+          <div className="adm">
+            {room.locked && <span className="badge">Room dikunci</span>}
+            {isAdmin ? (
+              <>
+                <button className="btn alt" onClick={toggleLock}>{room.locked ? "Buka kunci" : "Kunci room"}</button>
+                <button className="ghost" onClick={adminLogout}>Keluar admin</button>
+              </>
+            ) : (
+              <button className="btn alt" onClick={() => setAdminOpen((o) => !o)}>Admin</button>
+            )}
+          </div>
           <div>
             <span className="empty">{copied ? "Kode disalin" : "Kode room"} </span>
             <span className="code" onClick={copy} title="Klik untuk menyalin">{code}</span>
           </div>
         </div>
 
+        {adminOpen && !isAdmin && (
+          <form className="adminform" onSubmit={adminLogin}>
+            <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Password admin" aria-label="Password admin" autoFocus />
+            <button className="btn" disabled={!pw}>Masuk</button>
+            {adminErr && <span className="err" role="alert">{adminErr}</span>}
+          </form>
+        )}
+        {notice && <p className="err" role="alert">{notice}</p>}
         <form onSubmit={search}>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Namamu" aria-label="Namamu" style={{ maxWidth: 220 }} />
           <div className="search">
@@ -180,7 +232,7 @@ export default function Room({ params }) {
         <section className="queue">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
           <h2 style={{ margin: 0 }}>Antrean · {room.queue.length} lagu</h2>
-          <button className="btn alt" disabled={room.queue.length < 2} onClick={() => send({ action: "shuffle" })}>Acak</button>
+          <button className="btn alt" disabled={room.queue.length < 2 || !canControl} onClick={() => send({ action: "shuffle" })}>Acak</button>
         </div>
         {room.queue.length === 0 && <p className="empty">Antrean masih kosong. Cari lagu lalu tekan Tambah.</p>}
         {room.queue.length > 0 && (
@@ -195,23 +247,23 @@ export default function Room({ params }) {
           <div
             className={"row" + (i === room.current ? " cur" : "") + (overId === s.id && dragId !== s.id ? " over" : "")}
             key={s.id}
-            draggable={!kw}
+            draggable={!kw && canControl}
             onDragStart={(e) => { setDragId(s.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", s.id); }}
             onDragOver={(e) => { if (dragId) { e.preventDefault(); if (overId !== s.id) setOverId(s.id); } }}
             onDrop={(e) => { e.preventDefault(); if (dragId && dragId !== s.id) move(dragId, i); setDragId(null); setOverId(null); }}
             onDragEnd={() => { setDragId(null); setOverId(null); }}
           >
-            {!kw && <span className="grip" title="Seret untuk memindahkan" aria-hidden="true">⠿</span>}
+            {!kw && canControl && <span className="grip" title="Seret untuk memindahkan" aria-hidden="true">⠿</span>}
             <span className="n">{i === room.current && playing ? "♪" : i + 1}</span>
             <img src={s.thumb} alt="" draggable={false} />
             <div className="t"><b>{s.title}</b><small>{i < room.current ? "Sudah diputar · " : ""}Ditambah {s.by}</small></div>
-            {i !== room.current && <button className="ghost" onClick={() => send({ action: "jump", index: i })}>Putar</button>}
-            {room.current < room.queue.length && i !== room.current && i !== room.current + 1 && (
+            {canControl && i !== room.current && <button className="ghost" onClick={() => send({ action: "jump", index: i })}>Putar</button>}
+            {canControl && room.current < room.queue.length && i !== room.current && i !== room.current + 1 && (
               <button className="ghost" title="Putar setelah lagu ini" onClick={() => move(s.id, i < room.current ? room.current : room.current + 1)}>Berikutnya</button>
             )}
-            {!kw && <button className="ghost" aria-label={`Naikkan ${s.title}`} disabled={i === 0} onClick={() => move(s.id, i - 1)}>▲</button>}
-            {!kw && <button className="ghost" aria-label={`Turunkan ${s.title}`} disabled={i === room.queue.length - 1} onClick={() => move(s.id, i + 1)}>▼</button>}
-            <button className="ghost" onClick={() => send({ action: "remove", id: s.id })} aria-label={`Hapus ${s.title}`}>Hapus</button>
+            {!kw && canControl && <button className="ghost" aria-label={`Naikkan ${s.title}`} disabled={i === 0} onClick={() => move(s.id, i - 1)}>▲</button>}
+            {!kw && canControl && <button className="ghost" aria-label={`Turunkan ${s.title}`} disabled={i === room.queue.length - 1} onClick={() => move(s.id, i + 1)}>▼</button>}
+            {canControl && <button className="ghost" onClick={() => send({ action: "remove", id: s.id })} aria-label={`Hapus ${s.title}`}>Hapus</button>}
           </div>
         ))}
         </div>
@@ -236,10 +288,10 @@ export default function Room({ params }) {
         </div>
         <div className="ctrl">
           <div className="btns">
-            <button className="ic" aria-label="Acak antrean" title="Acak antrean" disabled={room.queue.length < 2} onClick={() => send({ action: "shuffle" })}>{I.shuffle}</button>
-            <button className="ic" aria-label="Sebelumnya" disabled={room.current <= 0} onClick={() => send({ action: "jump", index: room.current - 1 })}>{I.prev}</button>
+            <button className="ic" aria-label="Acak antrean" title="Acak antrean" disabled={room.queue.length < 2 || !canControl} onClick={() => send({ action: "shuffle" })}>{I.shuffle}</button>
+            <button className="ic" aria-label="Sebelumnya" disabled={room.current <= 0 || !canControl} onClick={() => send({ action: "jump", index: room.current - 1 })}>{I.prev}</button>
             <button className="ic pp" aria-label={playing ? "Jeda" : "Putar"} disabled={!cur} onClick={toggle}>{playing ? I.pause : I.play}</button>
-            <button className="ic" aria-label="Berikutnya" disabled={!cur} onClick={() => send({ action: "next", from: room.current })}>{I.next}</button>
+            <button className="ic" aria-label="Berikutnya" disabled={!cur || !canControl} onClick={() => send({ action: "next", from: room.current })}>{I.next}</button>
           </div>
           <div className="seek">
             <span>{fmt(pos)}</span>

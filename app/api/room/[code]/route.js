@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { redis, key, TTL } from "@/lib/redis";
+import { tokenOk } from "@/lib/admin";
 export const dynamic = "force-dynamic";
 export async function GET(_, { params }) {
   const room = await redis.get(key(params.code));
@@ -12,6 +13,8 @@ export async function POST(req, { params }) {
   if (!room) return NextResponse.json({ error: "not found" }, { status: 404 });
   const b = await req.json();
   const q = room.queue;
+  const restricted = ["jump", "remove", "move", "shuffle"].includes(b.action) || (b.action === "next" && !b.auto);
+  if (room.locked && restricted && !tokenOk(params.code, b.admin)) return NextResponse.json({ error: "locked", room }, { status: 403 });
   if (b.action === "add" && b.item?.vid) {
     const item = { id: crypto.randomUUID(), vid: String(b.item.vid).slice(0, 20), title: String(b.item.title || "Tanpa judul").slice(0, 150), thumb: b.item.thumb || "", by: String(b.by || "Anonim").slice(0, 20) };
     q.push(item);
