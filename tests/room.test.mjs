@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { apply, newRoom, wakeUp, publicRoom, normalize } from "../lib/room.js";
+import { applyAudio, toConvert, apply, newRoom, wakeUp, publicRoom, normalize } from "../lib/room.js";
 import { positionAt, nowPlaying, audioUrl, fmt } from "../lib/playback.js";
 import { parse, parseTime, COMMANDS } from "../lib/commands.js";
+import { parseTitle, bestMatch } from "../lib/match.js";
 import { STATIONS } from "../lib/stations.js";
 import { collectVideos, seconds } from "../lib/youtube.js";
 
@@ -106,6 +107,36 @@ test("lagu audio, ganti sumber, dan pembaruan room lama", () => {
   assert.ok(act("add", { item: { src: "au", vid: "../x" } }).error);
   const old = normalize({ queue: [{ id: "a", vid: vid(1), bad: true }], current: 0, radio: { id: "lofi", vid: "rFZHOHl-L8A" } });
   assert.equal(old.radio, null); assert.equal(old.queue[0].bad, undefined);
+});
+test("antrean YouTube otomatis menjadi audio, yang tidak ada dilewati", () => {
+  const { room, act } = setup(3); const [a, b, c] = room.queue.map((x) => x.id), ctx = { now: 5000, station: lofi };
+  const au = (vid) => ({ src: "au", vid, title: vid, dur: 200 });
+  assert.equal(toConvert(room, 9).length, 3);
+  applyAudio(room, { [a]: null }, ctx); assert.equal(room.current, 1);
+  applyAudio(room, { [b]: au("abc12"), [c]: null }, ctx);
+  assert.equal(nowPlaying(room).vid, "abc12"); assert.equal(positionAt(room, 5000), 0); assert.equal(toConvert(room, 9).length, 0);
+  assert.ok(act("jump", { index: 2 }).error);
+  act("autoRadio", { on: true }); act("ended", { playId: room.playId }, { station: lofi }); assert.ok(room.radio);
+  act("purge"); assert.deepEqual(room.queue.map((x) => x.id), [b]);
+  act("audioOnly", { on: false }); assert.equal(toConvert(room, 9).length, 0);
+});
+// Contoh nyata dari hasil pencarian Audius, 29 Desember 2026.
+test("pencocokan judul menolak remix, cover, dan lagu lain", () => {
+  const m = (yt, title, channel, dur = 200, ch = "") => !!bestMatch(parseTitle(yt, ch), [{ title, channel, dur }]);
+  assert.ok(m("Tenxi, Suisei & Jemsii - mejikuhibiniu (Official Music Video)", "mejikuhibiniu - Tenxi/Suisei/Jemsii", "Arif Project"));
+  assert.ok(m("Celine Dion - My Heart Will Go On (Lyrics)", "Titanic • My Heart Will Go On • Celine Dion", "Delo9211"));
+  assert.ok(m("Kepada Noor - Panji Sakti | Lirik Lagu", "Kepada Noor - Panji Sakti", "Arif Project"));
+  assert.ok(m("ovg! - Virginity Syndrome", "Virginity Syndrome", "ovg!"));
+  assert.ok(m("Slipping Through My Fingers", "Slipping Through My Fingers - ABBA", "x", 240, "ABBA"));
+  assert.ok(!m("Chappell Roan - Good Luck, Babe! (Official Lyric Video)", "Chappell Roan - Good Luck, Babe! (PVRPLE. Recolor)", "PVRPLE."));
+  assert.ok(!m("Alexander Rybak- Fairytale (Live Performance)", "fairytale - alexander rybak (slowed + reverb)", "x"));
+  assert.ok(!m("Paramore: Misery Business [OFFICIAL VIDEO]", "Misery Business vs Pressure (Ben Snow vs Paramore)", "Rainier"));
+  assert.ok(!m("ABBA - Gimme! Gimme! Gimme!", "ABBA - Gimme by miguel estrella", "Miguel Estrella | DJ & Producer"));
+  assert.ok(!m("VOIS SUR TON CHEMIN (WHISNU SANTIKA EDIT)", "Vois sur ton chemin", "Mystic Hang", 115, "Whisnu Santika"));
+  assert.ok(!m("ABBA - Gimme! Gimme! Gimme! (A Man After Midnight)", "Abba feat.DMX - Gimme Gimme Gimme", "disco"));
+  assert.ok(!m("Wham! - Last Christmas (Lyrics)", "Wham! - Last Christmas (Partajin Version)", "Partajin"));
+  assert.ok(m("Queen – Bohemian Rhapsody (Official Video Remastered)", "Queen - Bohemian Rhapsody (with lyrics)", "x"));
+  assert.ok(!m("Gunslinger", "Gunslinger", "Epitome Music")); assert.ok(!m("Wham! - Last Christmas (Lyrics)", "Last Christmas (WHAM!/George Michael)", "Iration"));
 });
 test("semua stasiun memakai audio https dan bukan YouTube", () => {
   assert.equal(new Set(STATIONS.map((s) => s.id)).size, STATIONS.length);

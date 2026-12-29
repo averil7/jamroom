@@ -66,8 +66,9 @@ Pembuat room otomatis menjadi DJ. DJ bisa mengunci room dan membagikan PIN DJ. P
 | --- | --- | --- |
 | Radio 24/7 (stasiun radio internet) | Audio saja | Tidak perlu |
 | Audius (pencarian bawaan) | Audio saja, lagu penuh | Tidak perlu |
-| YouTube (opsional) | Video wajib tampil | YouTube bisa meminta login |
+| YouTube (opsional, bawaan mati) | Video wajib tampil | YouTube bisa meminta login |
 
+- Link dan playlist YouTube tetap bisa ditempel. Aplikasi mencari versi audionya di Audius; yang tidak ada ditandai dan dilewati.
 - Katalog Audius tidak selengkap YouTube. Banyak lagu label besar tidak ada, atau hanya ada versi cover dan remix.
 - YouTube tidak mengizinkan pemutarnya disembunyikan, dan bisa meminta login kapan saja. Keduanya di luar kendali aplikasi ini.
 - Pencarian YouTube memakai endpoint internal situsnya, bukan API resmi, jadi bisa berubah. Kodenya di `lib/youtube.js`.

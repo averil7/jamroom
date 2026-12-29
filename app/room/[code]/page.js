@@ -7,7 +7,7 @@ import Radio from "@/components/Radio";
 import { usePlayer } from "@/components/usePlayer";
 import { COMMANDS, parse, parseTime } from "@/lib/commands";
 import { STATIONS } from "@/lib/stations";
-import { audioUrl, fmt, nowPlaying, positionAt } from "@/lib/playback";
+import { audioUrl, fmt, nowPlaying, positionAt, waiting } from "@/lib/playback";
 
 const ls = {
   get: (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } },
@@ -15,6 +15,8 @@ const ls = {
 };
 const LOOP = { off: "Loop mati", track: "Ulangi lagu", queue: "Ulangi antrean" };
 const noImg = (e) => { e.currentTarget.style.visibility = "hidden"; }; // gambar gagal dimuat: kosongkan saja
+// Situs lain tidak boleh membaca status login YouTube, jadi tombol login tampil selama YouTube belum berhasil memutar di browser ini.
+const YT_LOGIN = "https://accounts.google.com/ServiceLogin?service=youtube&continue=" + encodeURIComponent("https://www.youtube.com/signin?action_handle_signin=true&next=%2F");
 const rid = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
 
 export default function Room({ params }) {
@@ -129,14 +131,35 @@ export default function Room({ params }) {
 
   useEffect(() => { const t = setInterval(() => setNow(clock()), 500); return () => clearInterval(t); }, [clock]);
 
+  // Ganti lagu YouTube ke versi audio, sedikit demi sedikit, mulai dari lagu yang sedang giliran.
+  const left = room?.audioOnly ? room.queue.filter((x) => x.src !== "au" && !x.na).length : 0;
+  useEffect(() => {
+    if (!left) return;
+    let stop = false, t;
+    let last = -1;
+    const go = async () => { const d = await call("", { action: "convert" }); if (!stop && d.left !== 0) t = setTimeout(go, d.ok && d.left !== last ? 1200 : 9000); last = d.left; };
+    go();
+    return () => { stop = true; clearTimeout(t); };
+  }, [left > 0, call]); // eslint-disable-line
+
   const report = useCallback((action, playId) => { if (R.current.room?.playId === playId) send({ action, playId }); }, [send]);
-  const { dur: realDur, blocked, unblock, refused, retry } = usePlayer({ host, room, joined, clock, volume: muted ? 0 : vol, report, onFail: warn });
+  const { dur: realDur, blocked, unblock, refused, retry, ytOk } = usePlayer({ host, room, joined, clock, volume: muted ? 0 : vol, report, onFail: warn });
+
+  // Setelah kembali dari halaman login, coba putar lagi dengan sendirinya.
+  const loginAt = useRef(0);
+  const loginYt = () => { loginAt.current = Date.now(); window.open(YT_LOGIN, "_blank", "noopener"); };
+  useEffect(() => {
+    const back = () => { if (!document.hidden && loginAt.current && Date.now() - loginAt.current > 3000) { loginAt.current = 0; if (refused) retry(); } };
+    window.addEventListener("focus", back); document.addEventListener("visibilitychange", back);
+    return () => { window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
+  }, [refused, retry]);
 
   if (missing) return <main className="wrap"><h1>Room tidak bisa dibuka</h1><p className="lead">{missing}</p><Link className="btn" href="/">Kembali ke beranda</Link></main>;
   if (!room) return <main className="wrap"><p className="lead">Membuka room {code}…</p></main>;
 
   const cur = nowPlaying(room), isDJ = !!token, canControl = !room.locked || isDJ;
-  const isYt = !!cur && !audioUrl(cur);
+  const seekingAudio = waiting(room, cur), isYt = !!cur && !audioUrl(cur) && !seekingAudio;
+  const missingAudio = room.audioOnly ? room.queue.filter((x) => x.na).length : 0;
   const live = !!cur?.live, dur = live ? 0 : realDur || cur?.dur || 0;
   const pos = cur && !live ? Math.min(positionAt(room, now || room.startedAt), dur || Infinity) : 0;
   const shownPos = scrub ?? pos;
@@ -163,6 +186,7 @@ export default function Room({ params }) {
     const t = song.title.replace(/[([][^)\]]*[)\]]/g, " ").replace(/\b(official|music|video|lyrics?|audio|mv|hd|4k)\b/gi, " ").replace(/\s+/g, " ").trim();
     setSwap(song); setTab("musik"); setQ(t); search(t, "au");
   }
+  const allowYt = (on) => { setSrc("au"); setFound(null); send({ action: "audioOnly", on: !on }); };
   async function add(items) {
     const ok = await send(swap ? { action: "swap", id: swap.id, item: items[0] } : { action: "add", items });
     if (ok) { setFound(null); setQ(""); setSwap(null); }
@@ -202,10 +226,12 @@ export default function Room({ params }) {
     const need = (t) => tell(t);
     switch (cmd) {
       case "yt":
+        if (room.audioOnly) return need("YouTube dimatikan supaya tidak ada video dan login. Pakai /play, atau centang \"Izinkan YouTube\" di bawah kotak pencarian.");
+      // eslint-disable-next-line no-fallthrough
       case "play": {
         if (!arg) return room.paused ? send({ action: "resume" }) : need("Tulis judulnya, contoh: /play dewa 19 kangen");
         const d = await find(arg, cmd === "yt" ? "yt" : "au");
-        if (d.error || !d.results.length) return tell(d.error || `"${arg}" tidak ada di Audius. Untuk mencari di YouTube: /yt ${arg}`);
+        if (d.error || !d.results.length) return tell(d.error || `"${arg}" tidak punya versi audio gratis. Coba tulis artis lalu judulnya${room.audioOnly ? "." : `, atau /yt ${arg}`}`);
         return send({ action: "add", items: d.playlist ? d.results : [d.results[0]] });
       }
       case "skip": return cur ? skip() : need("Tidak ada lagu yang sedang diputar.");
@@ -270,12 +296,12 @@ export default function Room({ params }) {
       </header>
 
       <section className="stage">
-        <div className={isYt && joined ? "video" : "cover"}>
+        <div className={isYt && joined ? "video" + (refused ? " wide" : "") : "cover"}>
           <div className="yt" ref={host} hidden={!isYt || !joined} />
           {!(isYt && joined) && (cur?.thumb ? <img key={cur.thumb} onError={noImg} src={cur.thumb} alt="" /> : <span className={"eq big" + (cur && !room.paused ? " run" : "")} aria-hidden="true"><i /><i /><i /><i /><i /></span>)}
         </div>
         <div className="info">
-          <p className="state">{!cur ? "Tidak ada musik" : room.paused ? "Dijeda" : room.radio ? <><span className="dot" />Radio 24/7</> : "Sedang diputar"}</p>
+          <p className="state">{!cur ? "Tidak ada musik" : seekingAudio ? "Mencari versi audio…" : room.paused ? "Dijeda" : room.radio ? <><span className="dot" />Radio 24/7</> : "Sedang diputar"}</p>
           <h1>{cur ? cur.title : "Antrean kosong"}</h1>
           <p className="empty">
             {!cur ? "Cari lagu di bawah, atau nyalakan radio lofi." : room.radio ? `Siaran langsung ${room.radio.channel}` : <>{cur.artist && <a href={cur.link} target="_blank" rel="noopener noreferrer">{cur.artist}</a>}{cur.artist ? " · " : ""}Diminta {cur.by}</>}
@@ -286,8 +312,8 @@ export default function Room({ params }) {
           {joined && refused && cur && (
             <div className="help" role="alert">
               <b>YouTube menolak pemutaran di browser ini</b>
-              <p>Lagu ini dari YouTube, yang sekarang meminta login. Ganti ke versi audio supaya tidak perlu login.</p>
-              <div>{canControl && <button className="btn sm" onClick={() => findAudio(cur)}>Cari versi audio</button>}<button className="btn alt" onClick={retry}>Coba lagi</button><button className="ghost" onClick={skip}>Lewati</button></div>
+              <p>Login ke YouTube, lalu kembali ke tab ini. Lagunya dicoba lagi otomatis.{/Firefox/.test(navigator.userAgent) && " Firefox kadang tidak meneruskan login itu ke sini. Kalau masih ditolak, klik Sign in di dalam kotak video."}</p>
+              <div><button className="btn sm" onClick={loginYt}>Login YouTube</button><button className="btn alt" onClick={retry}>Coba lagi</button>{canControl && <button className="ghost" onClick={() => findAudio(cur)}>Cari versi audio</button>}<button className="ghost" onClick={skip}>Lewati</button></div>
             </div>
           )}
           {joined && blocked && !refused && !room.paused && <button className="btn" onClick={unblock}>Lanjutkan di perangkat ini</button>}
@@ -313,20 +339,21 @@ export default function Room({ params }) {
 
       <main className={"music" + (tab === "musik" ? " show" : "")}>
         <form className="search" onSubmit={(e) => { e.preventDefault(); setSwap(null); search(q); }}>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={src === "au" ? "Judul lagu, atau link Audius, YouTube, Spotify" : "Judul lagu atau link YouTube"} aria-label="Cari lagu" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={src === "au" ? "Artis dan judul lagu, atau link YouTube, Spotify, Audius" : "Judul lagu atau link YouTube"} aria-label="Cari lagu" />
           <button className="btn" disabled={loading}>{loading ? "Mencari…" : "Cari"}</button>
         </form>
         <div className="srcs" role="group" aria-label="Sumber lagu">
-          <button aria-pressed={src === "au"} onClick={() => (q.trim() ? search(q, "au") : setSrc("au"))}>Audio saja</button>
-          <button aria-pressed={src === "yt"} onClick={() => (q.trim() ? search(q, "yt") : setSrc("yt"))}>YouTube</button>
-          <span className="empty">{src === "au" ? "Dari Audius. Tanpa video, tanpa login." : "Video ikut tampil dan YouTube bisa meminta login."}</span>
+          {!room.audioOnly && <button aria-pressed={src === "au"} onClick={() => (q.trim() ? search(q, "au") : setSrc("au"))}>Audio saja</button>}
+          {!room.audioOnly && <button aria-pressed={src === "yt"} onClick={() => (q.trim() ? search(q, "yt") : setSrc("yt"))}>YouTube</button>}
+          <label><input type="checkbox" checked={!room.audioOnly} disabled={!canControl} onChange={(e) => allowYt(e.target.checked)} /> Izinkan YouTube (kotak video kecil tampil)</label>
+          {!room.audioOnly && !ytOk && <button onClick={loginYt}>Login YouTube</button>}
         </div>
         {found && (
           <div className="results">
             <div className="rhead">
-              <span className={found.error ? "err" : "empty"}>{found.error || (swap ? `Pilih pengganti untuk "${swap.title}"` : found.note) || (found.playlist ? `${found.playlist} · ${found.results.length} lagu` : found.results.length ? `${found.results.length} hasil` : `"${found.q}" tidak ditemukan.`)}</span>
+              <span className={found.error ? "err" : "empty"}>{found.error || (swap ? `Pilih pengganti untuk "${swap.title}"` : found.note) || (found.playlist ? `${found.playlist} · ${found.results.length} lagu` : found.results.length ? `${found.results.length} hasil` : `"${found.q}" tidak punya versi audio gratis. Coba tulis artis lalu judulnya.`)}</span>
               {found.playlist && <button className="btn" onClick={() => add(found.results)}>Tambah semua</button>}
-              {!found.error && !found.results.length && found.src === "au" && !swap && <button className="btn alt" onClick={() => search(found.q, "yt")}>Cari di YouTube</button>}
+              {!found.error && !found.results.length && found.src === "au" && !swap && !room.audioOnly && <button className="btn alt" onClick={() => search(found.q, "yt")}>Cari di YouTube</button>}
               <button className="ic" onClick={() => { setFound(null); setSwap(null); }} aria-label="Tutup hasil pencarian">{I.close}</button>
             </div>
             {found.results?.map((r) => (
@@ -343,24 +370,32 @@ export default function Room({ params }) {
           {room.queue.length > 5 && <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Saring antrean" aria-label="Saring antrean" />}
           <button className="ghost" disabled={!canControl || room.queue.length < 2} onClick={() => send({ action: "clear" })}>Kosongkan</button>
         </div>
+        {room.audioOnly && left > 0 && <p className="conv">Mencari versi audio… {left} lagu lagi</p>}
+        {room.audioOnly && !left && missingAudio > 0 && (
+          <p className="conv">
+            {missingAudio} lagu hanya ada di YouTube, jadi dilewati.
+            {canControl && <button className="ghost flat" onClick={() => { allowYt(true); if (!ytOk) loginYt(); }}>{ytOk ? "Putar lewat YouTube" : "Login YouTube untuk memutarnya"}</button>}
+            {canControl && <button className="ghost flat" onClick={() => send({ action: "purge" })}>Hapus dari antrean</button>}
+          </p>
+        )}
         {!room.queue.length && <p className="empty">Belum ada lagu. Cari di atas, lalu tekan Tambah.</p>}
         {kw && !shown.length && <p className="empty">Tidak ada lagu yang cocok dengan "{filter}".</p>}
         <div className="qlist">
           {shown.map(({ s, i }) => {
             const isCur = i === room.current, drg = !kw && canControl;
             return (
-              <div key={s.id} className={"row" + (isCur ? " cur" : i < room.current ? " past" : "") + (over === s.id && drag !== s.id ? " over" : "")} draggable={drg}
+              <div key={s.id} className={"row" + (isCur ? " cur" : (room.audioOnly && s.na) || i < room.current ? " past" : "") + (over === s.id && drag !== s.id ? " over" : "")} draggable={drg}
                 onDragStart={(e) => { setDrag(s.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", s.id); }}
                 onDragOver={(e) => { if (drag) { e.preventDefault(); if (over !== s.id) setOver(s.id); } }}
                 onDrop={(e) => { e.preventDefault(); if (drag && drag !== s.id) move(drag, i); setDrag(null); setOver(null); }}
                 onDragEnd={() => { setDrag(null); setOver(null); }}>
                 <span className="n">{isCur && !room.radio ? "♪" : i + 1}</span>
                 <img onError={noImg} src={s.thumb || undefined} alt="" draggable={false} />
-                <div className="t"><b title={s.title}>{s.title}</b><small>{s.bad ? "Tidak bisa diputar · " : isCur && room.radio ? "Menunggu radio selesai · " : ""}{s.src === "au" ? (s.artist ? `${s.artist} · ` : "") : "YouTube · "}{s.by}{s.dur ? ` · ${fmt(s.dur)}` : ""}</small></div>
+                <div className="t"><b title={s.title}>{s.title}</b><small>{s.bad ? "Tidak bisa diputar · " : isCur && room.radio ? "Menunggu radio selesai · " : ""}{s.src === "au" ? (s.artist ? `${s.artist} · ` : "") : !room.audioOnly ? "YouTube · " : s.na ? "Tidak ada versi audio · " : "Mencari versi audio · "}{s.by}{s.dur ? ` · ${fmt(s.dur)}` : ""}</small></div>
                 {canControl && (
                   <div className="acts">
-                    {(!isCur || room.radio) && <button className="ghost" onClick={() => send({ action: "jump", index: i })}>Putar</button>}
-                    {s.src !== "au" && <button className="ghost" title="Ganti dengan versi audio" onClick={() => findAudio(s)}>Ke audio</button>}
+                    {(!isCur || room.radio) && !(room.audioOnly && s.na) && <button className="ghost" onClick={() => send({ action: "jump", index: i })}>Putar</button>}
+                    {s.src !== "au" && (s.na || !room.audioOnly) && <button className="ghost" title="Pilih sendiri versi audionya" onClick={() => findAudio(s)}>{s.na ? "Pilih manual" : "Ke audio"}</button>}
                     {drg && <button className="ic" aria-label={`Naikkan ${s.title}`} disabled={i === 0} onClick={() => move(s.id, i - 1)}>{I.up}</button>}
                     {drg && <button className="ic" aria-label={`Turunkan ${s.title}`} disabled={i === room.queue.length - 1} onClick={() => move(s.id, i + 1)}>{I.down}</button>}
                     <button className="ic" aria-label={`Hapus ${s.title}`} onClick={() => send({ action: "remove", id: s.id })}>{I.close}</button>

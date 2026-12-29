@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { audioUrl, nowPlaying, positionAt } from "@/lib/playback";
+import { audioUrl, nowPlaying, positionAt, waiting } from "@/lib/playback";
 
 const ENDED = 0, PLAYING = 1, PAUSED = 2, BUFFERING = 3;
 
@@ -80,15 +80,19 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
   const [dur, setDur] = useState(0);
   const [blocked, setBlocked] = useState(false); // browser menahan autoplay, atau pengguna menjeda sendiri
   const [refused, setRefused] = useState(false); // YouTube menolak browser ini
+  const [ytOk, setYtOk] = useState(true); // YouTube pernah berhasil memutar di browser ini
   const [attempt, setAttempt] = useState(0);
   const latest = useRef({});
   latest.current = { room, clock, volume, report, onFail };
+
+  const remember = (ok) => { setYtOk(ok); try { localStorage.setItem("jr-yt", ok ? "1" : "0"); } catch {} };
+  useEffect(() => { try { setYtOk(localStorage.getItem("jr-yt") === "1"); } catch {} }, []);
 
   const engine = useCallback((kind) => {
     const say = (action) => loaded.current && latest.current.report(action, loaded.current);
     const mine = (fn) => () => { if (active.current === kind && loaded.current) fn(); };
     const on = {
-      playing: mine(() => { stuck.current = 0; setBlocked(false); if (kind === "yt") { fails.current = 0; played.current = true; setRefused(false); } setDur(engines.current[kind].dur()); }),
+      playing: mine(() => { stuck.current = 0; setBlocked(false); if (kind === "yt") { fails.current = 0; played.current = true; setRefused(false); remember(true); } setDur(engines.current[kind].dur()); }),
       blocked: mine(() => setBlocked(true)),
       fail: (m) => latest.current.onFail(m),
       ended: mine(() => (kind === "audio" && nowPlaying(latest.current.room)?.live ? dropped() : say("ended"))),
@@ -96,7 +100,7 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
         if (kind === "audio") return nowPlaying(latest.current.room)?.live ? dropped() : say("error");
         // Kode 150 dipakai YouTube untuk "dilarang di-embed" dan juga "login dulu". Kalau browser ini belum pernah
         // berhasil, atau gagal beruntun, anggap browsernya yang ditolak dan jangan lewati lagu untuk semua orang.
-        if (!played.current || ++fails.current >= 3) setRefused(true); else say("error");
+        if (!played.current || ++fails.current >= 3) { setRefused(true); remember(false); } else say("error");
       }),
     };
     // Siaran radio kadang terputus: sambung ulang 3 kali sebelum menyerah.
@@ -114,7 +118,7 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
 
   const sync = useCallback((tolerance = 1.2) => {
     if (!engines.current.audio) return;
-    const { room, clock } = latest.current, cur = room && nowPlaying(room);
+    const { room, clock } = latest.current, found = room && nowPlaying(room), cur = found && !waiting(room, found) ? found : null;
     const old = engines.current[active.current];
     if (!cur) { if (loaded.current) { old?.stop(); loaded.current = null; setDur(0); setRefused(false); setBlocked(false); } return; }
     const pos = positionAt(room, clock()), kind = audioUrl(cur) ? "audio" : "yt";
@@ -166,5 +170,5 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
 
   const unblock = () => { engines.current[active.current]?.play(); setBlocked(false); stuck.current = 0; setTimeout(() => sync(1.2), 600); };
   const retry = useCallback(() => { fails.current = 0; setAttempt((n) => n + 1); }, []); // muat ulang agar login YouTube terbaca
-  return { dur, blocked, unblock, refused, retry };
+  return { dur, blocked, unblock, refused, retry, ytOk };
 }
