@@ -147,7 +147,11 @@ export default function Room({ params }) {
 
   // Setelah kembali dari halaman login, coba putar lagi dengan sendirinya.
   const loginAt = useRef(0);
-  const loginYt = () => { loginAt.current = Date.now(); window.open(YT_LOGIN, "_blank", "noopener"); };
+  // Sudah login tetapi tetap ditolak = browser menahan cookie YouTube di dalam situs lain. Login ulang tidak akan membantu.
+  const [loginTried, setLoginTried] = useState(false);
+  const [firefox, setFirefox] = useState(false);
+  useEffect(() => { setLoginTried(ls.get("jr-yt-login") === "1"); setFirefox(/Firefox\//.test(navigator.userAgent)); }, []);
+  const loginYt = () => { loginAt.current = Date.now(); ls.set("jr-yt-login", "1"); setLoginTried(true); window.open(YT_LOGIN, "_blank", "noopener"); };
   useEffect(() => {
     const back = () => { if (!document.hidden && loginAt.current && Date.now() - loginAt.current > 3000) { loginAt.current = 0; if (refused) retry(); } };
     window.addEventListener("focus", back); document.addEventListener("visibilitychange", back);
@@ -163,6 +167,7 @@ export default function Room({ params }) {
   const live = !!cur?.live, dur = live ? 0 : realDur || cur?.dur || 0;
   const pos = cur && !live ? Math.min(positionAt(room, now || room.startedAt), dur || Infinity) : 0;
   const shownPos = scrub ?? pos;
+  const needLogin = !ytOk && !loginTried && !firefox;
   const listeners = members.filter((m) => m.on).length;
 
   const changeVol = (v) => { setVol(v); setMuted(false); ls.set("jr-vol", String(v)); };
@@ -311,9 +316,21 @@ export default function Room({ params }) {
           {joined && isYt && !refused && canControl && <button className="ghost flat" onClick={() => findAudio(cur)}>Lagu ini dari YouTube. Cari versi audio</button>}
           {joined && refused && cur && (
             <div className="help" role="alert">
-              <b>YouTube menolak pemutaran di browser ini</b>
-              <p>Login ke YouTube, lalu kembali ke tab ini. Lagunya dicoba lagi otomatis.{/Firefox/.test(navigator.userAgent) && " Firefox kadang tidak meneruskan login itu ke sini. Kalau masih ditolak, klik Sign in di dalam kotak video."}</p>
-              <div><button className="btn sm" onClick={loginYt}>Login YouTube</button><button className="btn alt" onClick={retry}>Coba lagi</button>{canControl && <button className="ghost" onClick={() => findAudio(cur)}>Cari versi audio</button>}<button className="ghost" onClick={skip}>Lewati</button></div>
+              <b>{firefox || loginTried ? "Browser menahan login YouTube-mu di situs ini" : "YouTube meminta login"}</b>
+              {firefox ? (
+                <ol>
+                  <li>Klik ikon perisai di kiri alamat situs.</li>
+                  <li>Matikan Enhanced Tracking Protection (Perlindungan Pelacakan) untuk situs ini. Halaman dimuat ulang sendiri.</li>
+                  <li>Klik Gabung dan dengarkan.</li>
+                </ol>
+              ) : loginTried ? <p>Izinkan cookie pihak ketiga untuk situs ini di pengaturan browser, lalu muat ulang halaman.</p>
+                : <p>Login ke YouTube, lalu kembali ke tab ini. Lagunya dicoba lagi otomatis.</p>}
+              <div>
+                {!firefox && !loginTried && <button className="btn sm" onClick={loginYt}>Login YouTube</button>}
+                <button className="btn alt" onClick={retry}>Coba lagi</button>
+                <button className="ghost" onClick={skip}>Lewati</button>
+                {(firefox || loginTried) && <button className="ghost" onClick={loginYt}>Belum login? Login YouTube</button>}
+              </div>
             </div>
           )}
           {joined && blocked && !refused && !room.paused && <button className="btn" onClick={unblock}>Lanjutkan di perangkat ini</button>}
@@ -346,7 +363,7 @@ export default function Room({ params }) {
           {!room.audioOnly && <button aria-pressed={src === "au"} onClick={() => (q.trim() ? search(q, "au") : setSrc("au"))}>Audio saja</button>}
           {!room.audioOnly && <button aria-pressed={src === "yt"} onClick={() => (q.trim() ? search(q, "yt") : setSrc("yt"))}>YouTube</button>}
           <label><input type="checkbox" checked={!room.audioOnly} disabled={!canControl} onChange={(e) => allowYt(e.target.checked)} /> Izinkan YouTube (kotak video kecil tampil)</label>
-          {!room.audioOnly && !ytOk && <button onClick={loginYt}>Login YouTube</button>}
+          {!room.audioOnly && needLogin && <button onClick={loginYt}>Login YouTube</button>}
         </div>
         {found && (
           <div className="results">
@@ -374,7 +391,7 @@ export default function Room({ params }) {
         {room.audioOnly && !left && missingAudio > 0 && (
           <p className="conv">
             {missingAudio} lagu hanya ada di YouTube, jadi dilewati.
-            {canControl && <button className="ghost flat" onClick={() => { allowYt(true); if (!ytOk) loginYt(); }}>{ytOk ? "Putar lewat YouTube" : "Login YouTube untuk memutarnya"}</button>}
+            {canControl && <button className="ghost flat" onClick={() => { allowYt(true); if (needLogin) loginYt(); }}>{needLogin ? "Login YouTube untuk memutarnya" : "Putar lewat YouTube"}</button>}
             {canControl && <button className="ghost flat" onClick={() => send({ action: "purge" })}>Hapus dari antrean</button>}
           </p>
         )}
