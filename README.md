@@ -58,7 +58,7 @@ Ketik di kotak chat, diawali `/` atau `!`.
 
 ## DJ
 
-Pembuat room otomatis menjadi DJ. DJ bisa mengunci room dan membagikan PIN DJ. Setiap room punya PIN acak sendiri.
+Pembuat room otomatis menjadi DJ. DJ bisa mengunci room dan membagikan PIN DJ. PIN-nya sama untuk semua room: `123456`. Siapa pun yang tahu PIN ini bisa menjadi DJ. Untuk menggantinya, isi environment variable `DJ_PIN`.
 
 ## Sumber musik
 

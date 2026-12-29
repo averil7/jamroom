@@ -186,11 +186,6 @@ export default function Room({ params }) {
     if (!d.ok) return warn(d.error);
     ls.set(`jr-dj-${code}`, d.token); setToken(d.token); setPin(d.pin); setPw(""); setDjOpen(false);
   }
-  const claimDJ = async () => {
-    const d = await call("/admin", { action: "claim", by: name });
-    if (!d.ok) return warn(d.error);
-    ls.set(`jr-dj-${code}`, d.token); setToken(d.token); setPin(d.pin);
-  };
   const dropDJ = () => { ls.set(`jr-dj-${code}`, ""); setToken(""); setPin(""); };
   async function djCall(action) {
     const d = await call("/admin", { action, token, by: name });
@@ -270,7 +265,7 @@ export default function Room({ params }) {
               <button className="btn" disabled={!pw}>Masuk</button>
               <button type="button" className="ghost" onClick={() => setDjOpen(false)}>Batal</button>
             </form>
-          ) : <button className="btn alt" onClick={() => (room.claimable ? claimDJ() : setDjOpen(true))}>Jadi DJ</button>}
+          ) : <button className="btn alt" onClick={() => setDjOpen(true)}>Jadi DJ</button>}
         </div>
       </header>
 
