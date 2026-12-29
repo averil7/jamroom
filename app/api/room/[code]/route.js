@@ -3,7 +3,7 @@ import { apply, applyAudio, publicRoom, toConvert, MAX_QUEUE } from "@/lib/room"
 import { videoInfo } from "@/lib/youtube";
 import { tokenOk } from "@/lib/admin";
 import { AID, audioVersion, audiusTracks } from "@/lib/audius";
-import { nextStation, stationById, STATIONS } from "@/lib/stations";
+import { stationFor } from "@/lib/stations";
 import { route, json, notFound, cleanName, cleanId } from "@/lib/http";
 export const dynamic = "force-dynamic";
 
@@ -12,17 +12,8 @@ export const GET = route(async (req, { code }) => {
   if (!room) return notFound();
   const now = Date.now();
   if (new URL(req.url).searchParams.get("v") === String(room.v)) return json({ same: true, now });
-  return json({ room: publicRoom(room), now, poll: store().poll });
+  return json({ room: publicRoom(room), now, poll: store().poll, idle: store().idle });
 });
-
-// Stasiun yang akan dipakai bila aksi ini menyalakan atau memindahkan radio.
-function stationFor(room, b) {
-  const r = room.radio;
-  if (b.action === "radio") return pick(stationById(b.station));
-  if (r && ["skip", "ended", "error"].includes(b.action)) return pick(nextStation(r.id));
-  return pick(STATIONS[0]); // radio otomatis saat antrean habis
-}
-const pick = (s) => (s ? { id: s.id, name: s.name, channel: s.channel, url: s.url } : null);
 
 // Judul dan gambar lagu Audius diambil dari Audius, bukan dari pengirim.
 async function trusted(b) {
@@ -63,7 +54,7 @@ async function convert(code) {
   let room = claim.room;
   if (claim.out.length) {
     const found = await findAudio(claim.out);
-    const res = await store().update(code, (r) => { applyAudio(r, found, { now: Date.now(), station: pick(STATIONS[0]) }); r.convAt = Object.keys(found).length ? 0 : r.convAt; });
+    const res = await store().update(code, (r) => { applyAudio(r, found, { now: Date.now(), station: stationFor(r, {}) }); r.convAt = Object.keys(found).length ? 0 : r.convAt; });
     if (res) room = res.room;
   }
   return json({ room: publicRoom(room), now: Date.now(), left: toConvert(room, MAX_QUEUE).length });
@@ -71,11 +62,9 @@ async function convert(code) {
 
 export const POST = route(async (_, { code }, b) => {
   if (b.action === "convert") return convert(code);
-  const peek = await store().get(code);
-  if (!peek) return notFound();
-  if (b.action === "add" || b.action === "swap") b = await trusted(b);
+  if (["add", "swap"].includes(b.action)) b = await trusted(b);
   let listeners = 1;
-  if (b.action === "error" || (b.action === "skip" && peek.locked)) {
+  if (b.action === "error" || (b.action === "skip" && !b.admin)) {
     const { members } = await store().presence(code);
     listeners = Object.values(members).filter((m) => m.on && Date.now() - m.t < 75e3).length;
   }

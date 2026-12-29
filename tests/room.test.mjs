@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyAudio, toConvert, apply, newRoom, wakeUp, publicRoom, normalize } from "../lib/room.js";
+import { predict, nextPlayId, applyAudio, toConvert, apply, newRoom, wakeUp, publicRoom, normalize } from "../lib/room.js";
 import { positionAt, nowPlaying, audioUrl, fmt } from "../lib/playback.js";
 import { parse, parseTime, COMMANDS } from "../lib/commands.js";
 import { parseTitle, bestMatch } from "../lib/match.js";
@@ -154,4 +154,18 @@ test("membaca dua bentuk data YouTube", () => {
   ] });
   assert.deepEqual(list.map((v) => [v.vid, v.dur, v.live]), [["tQkEG30xYxA", 295, false], ["rFZHOHl-L8A", 0, true], ["inmtIsvuLQ0", 3948, false], ["4t4AQ15yj1M", 0, true]]);
   assert.equal(seconds("LIVE"), 0);
+});
+
+test("tebakan browser sama persis dengan hasil server", () => {
+  const { room } = setup(4); room.autoRadio = true;
+  const steps = [{ action: "skip" }, { action: "jump", index: 3 }, { action: "ended" }, { action: "radioOff" }, { action: "pause" }, { action: "resume" }, { action: "radio" }, { action: "loop", mode: "queue" }, { action: "stop" }];
+  for (const x of steps) {
+    const b = { ...x, playId: room.playId, nid: nextPlayId(room.playId, x.action) }, ctx = { now: 9000, by: "A", member: "aaaaaa", admin: false, listeners: 1, station: lofi };
+    const guess = predict(publicRoom(room), b, ctx);
+    apply(room, b, ctx);
+    const real = publicRoom(room), strip = ({ log, touched, ...r }) => r;
+    assert.deepEqual(strip(guess), strip(real), x.action);
+  }
+  assert.equal(nextPlayId("abc", "ended"), nextPlayId("abc", "ended")); assert.notEqual(nextPlayId("abc", "jump"), nextPlayId("abc", "jump"));
+  room.locked = true; assert.equal(predict(publicRoom(room), { action: "stop" }, { now: 1, admin: false }), null);
 });

@@ -7,7 +7,9 @@ import Equalizer from "@/components/Equalizer";
 import Radio from "@/components/Radio";
 import { usePlayer } from "@/components/usePlayer";
 import { COMMANDS, parse, parseTime } from "@/lib/commands";
-import { STATIONS } from "@/lib/stations";
+import { STATIONS, stationFor } from "@/lib/stations";
+import { nextPlayId, predict } from "@/lib/room";
+import { searchAudius } from "@/lib/audius";
 import { audioUrl, fmt, nowPlaying, positionAt, waiting } from "@/lib/playback";
 
 const ls = {
@@ -45,12 +47,11 @@ export default function Room({ params }) {
   const [over, setOver] = useState(null);
   const [djOpen, setDjOpen] = useState(false);
   const [pw, setPw] = useState("");
-  const [busy, setBusy] = useState("");
   const [copied, setCopied] = useState(false);
   const [now, setNow] = useState(0);
   const [scrub, setScrub] = useState(null);
 
-  const host = useRef(null), offset = useRef(0), bestRtt = useRef(Infinity), pollMs = useRef(1500), noticeT = useRef(0);
+  const host = useRef(null), offset = useRef(0), bestRtt = useRef(Infinity), pollMs = useRef(1500), idleMs = useRef(1500), others = useRef(0), noticeT = useRef(0);
   const R = useRef({}); // nilai terbaru untuk dipakai di dalam timer
   R.current = { room, name, token, me, joined };
   const clock = useCallback(() => Date.now() + offset.current, []);
@@ -66,12 +67,15 @@ export default function Room({ params }) {
   const warn = useCallback((t) => { setNotice(t); clearTimeout(noticeT.current); noticeT.current = setTimeout(() => setNotice(""), 9000); }, []);
   const tell = useCallback((text) => setLocal((l) => [...l.slice(-15), { id: rid(), t: clock(), text, bot: true, local: true }]), [clock]);
 
+  // server: state terakhir dari server. pending: jumlah aksi yang sudah tampil di layar tetapi belum dijawab server.
+  const server = useRef(null), pending = useRef(0), line = useRef(Promise.resolve());
   // Terima state dari server; abaikan jawaban lama yang datang terlambat.
   const accept = useCallback((d, t0) => {
     const t1 = Date.now();
     if (d.now && t1 - t0 <= bestRtt.current + 20) { bestRtt.current = Math.min(bestRtt.current, t1 - t0); offset.current = d.now - (t0 + t1) / 2; }
     if (d.poll) pollMs.current = d.poll;
-    if (d.room) setRoom((old) => (old && old.v > d.room.v ? old : d.room));
+    if (d.idle) idleMs.current = d.idle;
+    if (d.room && !(server.current?.v > d.room.v)) { server.current = d.room; if (!pending.current) setRoom(d.room); }
   }, []);
 
   const call = useCallback(async (path, body) => {
@@ -84,12 +88,23 @@ export default function Room({ params }) {
     } catch { return { ok: false, error: "Tidak bisa menghubungi server. Cek koneksimu." }; }
   }, [code, accept]);
 
-  const send = useCallback(async (body) => {
-    const { name, token, me } = R.current;
-    const d = await call("", { ...body, by: name, me, admin: token });
-    if (!d.ok) warn(d.error === "locked" ? "Room dikunci. Hanya DJ yang bisa melakukan ini." : d.error);
-    return d.ok;
-  }, [call, warn]);
+  // Layar dan musik berubah seketika memakai aturan yang sama dengan server; jawaban server menyusul dan menjadi acuan.
+  const send = useCallback((body) => {
+    const { name, token, me, room } = R.current;
+    const b = { ...body, by: name.trim() || "Anonim", me, nid: nextPlayId(body.playId || room?.playId, body.action) };
+    const guess = room && predict(room, b, { now: clock(), by: b.by.slice(0, 20), member: me, admin: !!token, listeners: 1, station: stationFor(room, b) });
+    if (guess) { R.current.room = guess; setRoom(guess); }
+    pending.current++;
+    const job = line.current.then(async () => {
+      const d = await call("", { ...b, admin: token });
+      pending.current--;
+      if (!pending.current && server.current) setRoom(server.current);
+      if (!d.ok) warn(d.error === "locked" ? "Room dikunci. Hanya DJ yang bisa melakukan ini." : d.error);
+      return d.ok;
+    });
+    line.current = job; // satu per satu, supaya klik beruntun tetap berurutan
+    return job;
+  }, [call, warn, clock]);
 
   // Ambil state room secara berkala.
   useEffect(() => {
@@ -98,14 +113,14 @@ export default function Room({ params }) {
       clearTimeout(timer);
       const t0 = Date.now();
       try {
-        const res = await fetch(`/api/room/${code}?v=${R.current.room?.v ?? ""}`, { cache: "no-store" });
+        const res = await fetch(`/api/room/${code}?v=${server.current?.v ?? ""}`, { cache: "no-store" });
         const d = await res.json();
         if (stop) return;
         if (res.status === 404) return setMissing("Kode ini salah, atau room sudah tidak dipakai lebih dari 7 hari.");
         if (!res.ok) { if (!R.current.room) return setMissing(d.error); }
         else accept(d, t0);
       } catch {}
-      if (!stop) timer = setTimeout(tick, document.hidden && !R.current.joined ? 30000 : pollMs.current);
+      if (!stop) timer = setTimeout(tick, document.hidden && !R.current.joined ? 30000 : others.current ? pollMs.current : idleMs.current);
     };
     const vis = () => { if (!document.hidden) tick(); };
     document.addEventListener("visibilitychange", vis);
@@ -118,13 +133,13 @@ export default function Room({ params }) {
     const { name, me, joined } = R.current;
     if (!me) return;
     const d = await call("/presence", { me, name, on: joined });
-    if (d.ok) setMembers(d.members);
+    if (d.ok) { setMembers(d.members); others.current = d.members.filter((m) => m.id !== me).length; }
   }, [call]);
   const loadedRoom = !!room;
   useEffect(() => {
     if (!me || !loadedRoom) return;
     beat();
-    const t = setInterval(beat, pollMs.current < 3000 ? 6000 : 20000);
+    const t = setInterval(beat, pollMs.current < 1500 ? 6000 : 25000);
     const bye = () => navigator.sendBeacon?.(`/api/room/${code}/presence`, new Blob([JSON.stringify({ me, leave: true })], { type: "application/json" }));
     window.addEventListener("pagehide", bye);
     return () => { clearInterval(t); window.removeEventListener("pagehide", bye); };
@@ -144,7 +159,7 @@ export default function Room({ params }) {
   }, [left > 0, call]); // eslint-disable-line
 
   const report = useCallback((action, playId) => { if (R.current.room?.playId === playId) send({ action, playId }); }, [send]);
-  const { dur: realDur, blocked, unblock, refused, retry, ytOk, levels } = usePlayer({ host, room, joined, clock, volume: muted ? 0 : vol, report, onFail: warn });
+  const { dur: realDur, blocked, unblock, refused, retry, ytOk, levels, prime } = usePlayer({ host, room, joined, clock, volume: muted ? 0 : vol, report, onFail: warn });
 
   // Setelah kembali dari halaman login, coba putar lagi dengan sendirinya.
   const loginAt = useRef(0);
@@ -177,6 +192,7 @@ export default function Room({ params }) {
 
   async function find(text, from = "au") {
     try {
+      if (from === "au" && !/https?:\/\//.test(text)) return { results: await searchAudius(text) }; // langsung ke Audius, tanpa lewat server
       const res = await fetch(`/api/search?src=${from}&q=${encodeURIComponent(text)}`), d = await res.json();
       return res.ok ? d : { error: d.error };
     } catch { return { error: "Pencarian gagal. Cek koneksimu." }; }
@@ -197,13 +213,10 @@ export default function Room({ params }) {
     const ok = await send(swap ? { action: "swap", id: swap.id, item: items[0] } : { action: "add", items });
     if (ok) { setFound(null); setQ(""); setSwap(null); }
   }
-  async function station(id) { setBusy(id); await send({ action: "radio", station: id }); setBusy(""); }
+  const station = (id) => send({ action: "radio", station: id });
   function move(id, to) {
     const list = room.queue.slice(), from = list.findIndex((x) => x.id === id);
     if (!canControl || from < 0 || to < 0 || to >= list.length || from === to) return;
-    const curId = list[room.current]?.id, [item] = list.splice(from, 1);
-    list.splice(to, 0, item);
-    setRoom({ ...room, queue: list, current: curId ? list.findIndex((x) => x.id === curId) : room.current });
     send({ action: "move", id, to });
   }
   async function copy() {
@@ -348,7 +361,7 @@ export default function Room({ params }) {
       </nav>
 
       <aside className={"side" + (tab === "radio" ? " show" : "")}>
-        <Radio room={room} canControl={canControl} busy={busy} onStation={station} onOff={() => send({ action: "radioOff" })} onAuto={(on) => send({ action: "autoRadio", on })} />
+        <Radio room={room} canControl={canControl} onStation={station} onPeek={(st) => prime({ ...st, live: true })} onOff={() => send({ action: "radioOff" })} onAuto={(on) => send({ action: "autoRadio", on })} />
         <section className="voice">
           <h2>Mendengarkan · {listeners}</h2>
           <ul>
@@ -416,7 +429,7 @@ export default function Room({ params }) {
                 <div className="t"><b title={s.title}>{s.title}</b><small>{s.bad ? "Tidak bisa diputar · " : isCur && room.radio ? "Menunggu radio selesai · " : ""}{s.src === "au" ? (s.artist ? `${s.artist} · ` : "") : !room.audioOnly ? "YouTube · " : s.na ? "Tidak ada versi audio · " : "Mencari versi audio · "}{s.by}{s.dur ? ` · ${fmt(s.dur)}` : ""}</small></div>
                 {canControl && (
                   <div className="acts">
-                    {(!isCur || room.radio) && !(room.audioOnly && s.na) && <button className="ghost" onClick={() => send({ action: "jump", index: i })}>Putar</button>}
+                    {(!isCur || room.radio) && !(room.audioOnly && s.na) && <button className="ghost" onPointerEnter={() => s.src === "au" && prime(s)} onClick={() => send({ action: "jump", index: i })}>Putar</button>}
                     {s.src !== "au" && (s.na || !room.audioOnly) && <button className="ghost" title="Pilih sendiri versi audionya" onClick={() => findAudio(s)}>{s.na ? "Pilih manual" : "Ke audio"}</button>}
                     {drg && <button className="ic" aria-label={`Naikkan ${s.title}`} disabled={i === 0} onClick={() => move(s.id, i - 1)}>{I.up}</button>}
                     {drg && <button className="ic" aria-label={`Turunkan ${s.title}`} disabled={i === room.queue.length - 1} onClick={() => move(s.id, i + 1)}>{I.down}</button>}

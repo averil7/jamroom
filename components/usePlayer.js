@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { audioUrl, nowPlaying, positionAt, waiting } from "@/lib/playback";
+import { audioUrl, nowPlaying, positionAt, upNext, waiting } from "@/lib/playback";
 
 const ENDED = 0, PLAYING = 1, PAUSED = 2, BUFFERING = 3;
 
@@ -19,19 +19,22 @@ const loadApi = () => (api ??= new Promise((ok, fail) => {
 // audionya mengizinkan (CORS); kalau tidak, lagu diputar lewat elemen biasa tanpa data equalizer.
 function audioEngine(on) {
   const plain = new Audio(), noCors = new Set();
-  let rich = null, ctx = null, an = null, gain = null, bins = null;
+  let rich = [], ctx = null, an = null, gain = null, bins = null;
   // iOS menghentikan Web Audio saat layar terkunci, jadi di sana tetap memakai elemen biasa.
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   try {
     if (!ios && window.AudioContext) {
       ctx = new AudioContext(); an = ctx.createAnalyser(); gain = ctx.createGain();
       an.fftSize = 2048; an.smoothingTimeConstant = 0.72; bins = new Uint8Array(an.frequencyBinCount);
-      rich = new Audio(); rich.crossOrigin = "anonymous";
-      ctx.createMediaElementSource(rich).connect(an).connect(gain).connect(ctx.destination);
+      an.connect(gain).connect(ctx.destination);
+      // Dua elemen: satu memutar, satu lagi memuat lagu berikutnya supaya pergantian tanpa jeda.
+      rich = [0, 1].map(() => { const el = new Audio(); el.crossOrigin = "anonymous"; ctx.createMediaElementSource(el).connect(an); return el; });
     }
-  } catch { rich = null; }
+  } catch { rich = []; }
 
   let a = plain, url = "", live = false, dead = false, from = 0;
+  let primed = null, primeTimer = 0; // { url, el } yang sudah dimuat lebih awal
+  const isRich = () => rich.includes(a);
   const start = (pos) => {
     from = pos; a.src = url;
     const el = a;
@@ -40,29 +43,47 @@ function audioEngine(on) {
   const clear = (el) => { el.pause(); el.removeAttribute("src"); el.load(); };
   const toPlain = () => {
     const pos = live ? 0 : a.currentTime || from;
-    noCors.add(url); clear(rich); a = plain; start(pos); play();
+    noCors.add(url); clear(a); a = plain; start(pos); play();
   };
   const play = () => {
-    if (a === rich) {
+    if (isRich()) {
       ctx.resume().catch(() => {});
       const u = url;
-      setTimeout(() => { if (!dead && a === rich && url === u && !a.paused && ctx.state !== "running") toPlain(); }, 1500);
+      setTimeout(() => { if (!dead && isRich() && url === u && !a.paused && ctx.state !== "running") toPlain(); }, 1500);
     }
     const el = a;
     return el.play().catch((e) => { if (!dead && el === a && e.name === "NotAllowedError") on.blocked(); });
   };
-  for (const el of [plain, rich]) {
-    if (!el) continue;
+  const unprime = () => { clearTimeout(primeTimer); if (primed) { const p = primed; primed = null; clear(p.el); } };
+  for (const el of [plain, ...rich]) {
     el.preload = "auto";
     el.onplaying = () => el === a && on.playing();
     el.onended = () => el === a && url && on.ended();
-    el.onerror = () => { if (el !== a || !url || dead) return; el === rich && !noCors.has(url) ? toPlain() : on.error(); };
+    el.onerror = () => { if (primed?.el === el) { primed = null; return; } if (el !== a || !url || dead) return; isRich() && !noCors.has(url) ? toPlain() : on.error(); };
   }
   return {
     load(cur, pos, paused) {
-      if (url) { url = ""; clear(a); }
-      url = audioUrl(cur); live = cur.live; a = rich && !noCors.has(url) ? rich : plain;
-      start(live ? 0 : pos); if (!paused) play();
+      const old = url ? a : null, next = audioUrl(cur);
+      live = cur.live; url = next;
+      if (primed?.url === next) {
+        a = primed.el; primed = null; clearTimeout(primeTimer); from = pos;
+        if (pos && !live) a.currentTime = pos;
+      } else {
+        a = !rich.length || noCors.has(next) ? plain : rich.find((el) => el !== primed?.el);
+        if (old === a) old.pause();
+        start(live ? 0 : pos);
+      }
+      if (!paused) play();
+      if (old && old !== a) clear(old);
+    },
+    // Muat lebih awal. Siaran radio dilepas lagi bila tidak jadi dipilih, supaya tidak menghabiskan data.
+    prime(cur) {
+      const u = audioUrl(cur);
+      if (!u || !rich.length || noCors.has(u) || u === url || primed?.url === u) return;
+      unprime();
+      const el = rich.find((x) => x !== a);
+      primed = { url: u, el }; el.src = u; el.load();
+      if (cur.live) primeTimer = setTimeout(unprime, 8000);
     },
     play() { if (live) start(0); play(); }, // siaran live dimulai lagi dari detik sekarang
     pause: () => a.pause(),
@@ -73,7 +94,7 @@ function audioEngine(on) {
     volume: (v) => { plain.volume = v / 100; if (gain) gain.gain.value = v / 100; },
     // Kekuatan n pita frekuensi (0 sampai 1), dari bass ke treble.
     levels(n) {
-      if (a !== rich || ctx.state !== "running") return null;
+      if (!isRich() || ctx.state !== "running") return null;
       an.getByteFrequencyData(bins);
       const hz = ctx.sampleRate / an.fftSize, out = [];
       for (let i = 0; i < n; i++) {
@@ -84,7 +105,7 @@ function audioEngine(on) {
       return out;
     },
     stop() { url = ""; clear(a); },
-    destroy() { dead = true; this.stop(); ctx?.close().catch(() => {}); },
+    destroy() { dead = true; unprime(); this.stop(); ctx?.close().catch(() => {}); },
   };
 }
 function youtubeEngine(host, on) {
@@ -163,6 +184,7 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
     return engines.current[kind];
   }, [host]);
 
+  const mark = useRef(0);
   const sync = useCallback((tolerance = 1.2) => {
     if (!engines.current.audio) return;
     const { room, clock } = latest.current, found = room && nowPlaying(room), cur = found && !waiting(room, found) ? found : null;
@@ -171,12 +193,15 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
     const pos = positionAt(room, clock()), kind = audioUrl(cur) ? "audio" : "yt";
     if (loaded.current !== room.playId) {
       if (active.current !== kind) old?.stop();
-      active.current = kind; loaded.current = room.playId; wasPaused.current = room.paused;
+      active.current = kind; loaded.current = room.playId; mark.current = room.startedAt; wasPaused.current = room.paused;
       stuck.current = 0; drops.current = 0; setDur(0); setBlocked(false); setRefused(false);
       engine(kind).load(cur, pos < 3 ? 0 : pos, room.paused);
       return;
     }
     const e = engine(kind), st = e.state(), live = cur.live || e.isLive?.();
+    // Beda kecil (jam server, chat baru) jangan sampai membuat lagu meloncat; loncat hanya saat posisi sengaja diubah.
+    if (Math.abs(room.startedAt - mark.current) < 1000 && room.paused === wasPaused.current) tolerance = Math.max(tolerance, 2.5);
+    mark.current = room.startedAt;
     const resumed = wasPaused.current && !room.paused;
     if (room.paused && (st === PLAYING || st === BUFFERING)) e.pause();
     if (resumed) e.play();
@@ -207,7 +232,7 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
       setDur(e.dur());
       if (room.paused || room.playId !== loaded.current) return;
       const st = e.state(), live = nowPlaying(room)?.live;
-      if (st === PLAYING) { stuck.current = 0; if (clock() - room.startedAt > 60e3) drops.current = 0; sync(3); }
+      if (st === PLAYING) { stuck.current = 0; if (!room.radio) { const n = upNext(room); if (n) engines.current.audio?.prime(n); } if (clock() - room.startedAt > 60e3) drops.current = 0; sync(3); }
       else if (st === ENDED) { if (++stuck.current % 3 === 0 && !live) report("ended", loaded.current); }
       else if (st === BUFFERING) { if (live && active.current === "audio" && ++stuck.current % 6 === 0) e.play(); }
       else if (++stuck.current >= 3 && !(live && drops.current)) setBlocked(true);
@@ -217,6 +242,7 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
 
   const unblock = () => { engines.current[active.current]?.play(); setBlocked(false); stuck.current = 0; setTimeout(() => sync(1.2), 600); };
   const retry = useCallback(() => { fails.current = 0; setAttempt((n) => n + 1); }, []); // muat ulang agar login YouTube terbaca
+  const prime = useCallback((cur) => engines.current.audio?.prime(cur), []);
   const levels = useCallback((n) => engines.current[active.current]?.levels?.(n) || null, []);
-  return { dur, blocked, unblock, refused, retry, ytOk, levels };
+  return { dur, blocked, unblock, refused, retry, ytOk, levels, prime };
 }

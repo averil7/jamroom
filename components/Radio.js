@@ -1,7 +1,7 @@
 "use client";
 import { STATIONS } from "@/lib/stations";
 
-export default function Radio({ room, canControl, busy, onStation, onOff, onAuto }) {
+export default function Radio({ room, canControl, onStation, onPeek, onOff, onAuto }) {
   const on = room.radio;
   return (
     <section className="radio">
@@ -12,9 +12,9 @@ export default function Radio({ room, canControl, busy, onStation, onOff, onAuto
           const active = on?.id === s.id;
           return (
             <li key={s.id}>
-              <button className={"st" + (active ? " on" : "")} aria-pressed={active} disabled={!canControl || !!busy} onClick={() => (active ? onOff() : onStation(s.id))}>
+              <button className={"st" + (active ? " on" : "")} aria-pressed={active} disabled={!canControl} onPointerEnter={() => canControl && !active && onPeek(s)} onClick={() => (active ? onOff() : onStation(s.id))}>
                 <span className={"eq" + (active && !room.paused ? " run" : "")} aria-hidden="true"><i /><i /><i /></span>
-                <span><b>{s.name}</b><small>{busy === s.id ? "Menyalakan…" : active ? "Menyala. Klik untuk mematikan" : s.desc}</small></span>
+                <span><b>{s.name}</b><small>{active ? "Menyala. Klik untuk mematikan" : s.desc}</small></span>
               </button>
             </li>
           );
