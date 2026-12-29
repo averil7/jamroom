@@ -1,27 +1,26 @@
-import { NextResponse } from "next/server";
-import { redis, key, TTL } from "@/lib/redis";
+import { store } from "@/lib/store";
+import { say, publicRoom } from "@/lib/room";
 import { passwordOk, tokenFor, tokenOk } from "@/lib/admin";
+import { route, json, notFound, cleanName } from "@/lib/http";
 
-export async function POST(req, { params }) {
-  const k = key(params.code);
-  const room = await redis.get(k);
-  if (!room) return NextResponse.json({ error: "Room tidak ditemukan" }, { status: 404 });
-  const b = await req.json();
-
-  if (b.action === "login") {
-    const fk = `jamroom:fails:${String(params.code).toUpperCase()}`;
-    const fails = await redis.incr(fk);
-    if (fails === 1) await redis.expire(fk, 300);
-    if (fails > 10) return NextResponse.json({ error: "Terlalu banyak percobaan. Coba lagi 5 menit lagi." }, { status: 429 });
-    if (!passwordOk(b.password)) return NextResponse.json({ error: "Password salah" }, { status: 401 });
-    await redis.del(fk);
-    return NextResponse.json({ token: tokenFor(params.code) });
-  }
-
-  if (!tokenOk(params.code, b.token)) return NextResponse.json({ error: "Bukan admin" }, { status: 403 });
-  if (b.action === "lock") room.locked = true;
-  else if (b.action === "unlock") room.locked = false;
-  else return NextResponse.json({ error: "Aksi tidak dikenal" }, { status: 400 });
-  await redis.set(k, room, { ex: TTL });
-  return NextResponse.json({ room });
-}
+export const POST = route(async (_, { code }, b) => {
+  const now = Date.now();
+  const res = await store().update(code, (room) => {
+    if (b.action === "login") {
+      const f = room.fails?.until > now ? room.fails : { n: 0, until: now + 5 * 60e3 };
+      if (f.n >= 10) return { status: 429, error: "Terlalu banyak percobaan. Coba lagi 5 menit lagi." };
+      if (!passwordOk(room, b.password)) { f.n++; room.fails = f; return { status: 401, error: "PIN DJ salah" }; }
+      delete room.fails;
+      return { token: tokenFor(room, code), pin: room.pin };
+    }
+    if (!tokenOk(room, code, b.token)) return { status: 403, error: "Kamu bukan DJ di room ini" };
+    if (b.action === "pin") return { pin: room.pin };
+    if (b.action !== "lock" && b.action !== "unlock") return { status: 400, error: "Aksi tidak dikenal" };
+    room.locked = b.action === "lock";
+    say(room, room.locked ? `${cleanName(b.by)} mengunci room. Hanya DJ yang mengatur musik; yang lain bisa voting skip.` : `${cleanName(b.by)} membuka kunci room.`, now);
+    return {};
+  });
+  if (!res) return notFound();
+  const { status = 200, ...out } = res.out;
+  return json({ ...out, ...(status === 200 ? { room: publicRoom(res.room), now } : {}) }, status);
+});

@@ -1,48 +1,46 @@
-import { NextResponse } from "next/server";
-import { redis, key, TTL } from "@/lib/redis";
+import { store } from "@/lib/store";
+import { apply, publicRoom } from "@/lib/room";
 import { tokenOk } from "@/lib/admin";
+import { resolveStation } from "@/lib/youtube";
+import { nextStation, stationById, STATIONS } from "@/lib/stations";
+import { route, json, notFound, cleanName, cleanId } from "@/lib/http";
 export const dynamic = "force-dynamic";
-export async function GET(_, { params }) {
-  const room = await redis.get(key(params.code));
-  if (!room) return NextResponse.json({ error: "not found" }, { status: 404 });
-  return NextResponse.json(room);
-}
-export async function POST(req, { params }) {
-  const k = key(params.code);
-  const room = await redis.get(k);
-  if (!room) return NextResponse.json({ error: "not found" }, { status: 404 });
-  const b = await req.json();
-  const q = room.queue;
-  const restricted = ["jump", "remove", "move", "shuffle"].includes(b.action) || (b.action === "next" && !b.auto);
-  if (room.locked && restricted && !tokenOk(params.code, b.admin)) return NextResponse.json({ error: "locked", room }, { status: 403 });
-  if (b.action === "add" && b.item?.vid) {
-    const item = { id: crypto.randomUUID(), vid: String(b.item.vid).slice(0, 20), title: String(b.item.title || "Tanpa judul").slice(0, 150), thumb: b.item.thumb || "", by: String(b.by || "Anonim").slice(0, 20) };
-    q.push(item);
-    if (room.current >= q.length - 1) room.current = q.length - 1;
-  } else if (b.action === "next") {
-    if (b.from === room.current) room.current = Math.min(room.current + 1, q.length);
-  } else if (b.action === "jump") {
-    if (b.index >= 0 && b.index < q.length) room.current = b.index;
-  } else if (b.action === "shuffle") {
-    const done = room.current >= q.length;
-    const head = done ? [] : q.slice(0, room.current + 1);
-    const tail = done ? q.slice() : q.slice(room.current + 1);
-    for (let i = tail.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [tail[i], tail[j]] = [tail[j], tail[i]]; }
-    room.queue = [...head, ...tail];
-    if (done) room.current = 0;
-  } else if (b.action === "move") {
-    const from = q.findIndex((x) => x.id === b.id);
-    if (from >= 0 && Number.isInteger(b.to)) {
-      const curId = q[room.current]?.id;
-      const to = Math.max(0, Math.min(b.to, q.length - 1));
-      const [item] = q.splice(from, 1);
-      q.splice(to, 0, item);
-      if (curId) room.current = q.findIndex((x) => x.id === curId);
-    }
-  } else if (b.action === "remove") {
-    const i = q.findIndex((x) => x.id === b.id);
-    if (i >= 0) { q.splice(i, 1); if (i < room.current) room.current--; }
+
+export const GET = route(async (req, { code }) => {
+  const room = await store().get(code);
+  if (!room) return notFound();
+  const now = Date.now();
+  if (new URL(req.url).searchParams.get("v") === String(room.v)) return json({ same: true, now });
+  return json({ room: publicRoom(room), now, poll: store().poll });
+});
+
+// Mencari siaran live butuh jaringan, jadi dilakukan sebelum room diubah.
+async function stationFor(room, b) {
+  const r = room.radio;
+  if (b.action === "radio") return b.item ? null : resolveStation(b.station);
+  if (r && b.action === "skip") return resolveStation(r.custom ? STATIONS[0].id : nextStation(r.id).id);
+  if (r && (b.action === "ended" || b.action === "error") && b.playId === room.playId && !(r.custom && b.action === "ended")) {
+    const same = stationById(r.id) && (await resolveStation(r.id, [r.vid]));
+    return same || resolveStation(r.custom ? STATIONS[0].id : nextStation(r.id).id);
   }
-  await redis.set(k, room, { ex: TTL });
-  return NextResponse.json(room);
+  const mayFinish = ["ended", "error", "skip", "remove"].includes(b.action);
+  if (!r && room.autoRadio && mayFinish && (room.current >= room.queue.length - 1 || b.action === "error")) return resolveStation(STATIONS[0].id);
+  return null;
 }
+
+export const POST = route(async (_, { code }, b) => {
+  const peek = await store().get(code);
+  if (!peek) return notFound();
+  const station = await stationFor(peek, b);
+  let listeners = 1;
+  if (b.action === "skip" && peek.locked) {
+    const { members } = await store().presence(code);
+    listeners = Object.values(members).filter((m) => m.on && Date.now() - m.t < 75e3).length;
+  }
+  const res = await store().update(code, (room) =>
+    apply(room, b, { now: Date.now(), by: cleanName(b.by), member: cleanId(b.me) || "anon", admin: tokenOk(room, code, b.admin), listeners, station }));
+  if (!res) return notFound();
+  const body = { room: publicRoom(res.room), now: Date.now() };
+  if (res.out.error) return json({ ...body, error: res.out.error }, res.out.error === "locked" ? 403 : 400);
+  return json(body);
+});

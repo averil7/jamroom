@@ -1,311 +1,390 @@
 "use client";
-import { useEffect, useRef, useState, useCallback } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { I } from "@/components/icons";
+import Chat from "@/components/Chat";
+import Radio from "@/components/Radio";
+import { usePlayer } from "@/components/usePlayer";
+import { COMMANDS, parse, parseTime } from "@/lib/commands";
+import { STATIONS } from "@/lib/stations";
+import { fmt, nowPlaying, positionAt } from "@/lib/playback";
 
-const I = {
-  play: <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>,
-  pause: <svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z" /></svg>,
-  next: <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6zm10-12h2v12h-2z" /></svg>,
-  prev: <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z" /></svg>,
-  shuffle: <svg viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04z" /></svg>,
-  vol: <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0014 7.97v8.05A4.5 4.5 0 0016.5 12z" /></svg>,
+const ls = {
+  get: (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } },
+  set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} },
 };
-// Jeda pengecekan playlist (milidetik). Naikkan angkanya untuk menghemat kuota Redis.
-const POLL_ACTIVE = 5000;
-const POLL_HIDDEN = 30000;
-const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const LOOP = { off: "Loop mati", track: "Ulangi lagu", queue: "Ulangi antrean" };
+const rid = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
 
 export default function Room({ params }) {
-  const code = params.code.toUpperCase();
-  const [room, setRoom] = useState({ queue: [], current: 0 });
-  const [missing, setMissing] = useState(false);
-  const [q, setQ] = useState("");
-  const [results, setResults] = useState([]);
-  const [note, setNote] = useState("");
-  const [err, setErr] = useState("");
-  const [loading, setLoading] = useState(false);
+  const code = use(params).code.toUpperCase();
+  const [room, setRoom] = useState(null);
+  const [missing, setMissing] = useState("");
+  const [me, setMe] = useState("");
   const [name, setName] = useState("");
-  const [playing, setPlaying] = useState(false);
-  const [pos, setPos] = useState(0);
-  const [dur, setDur] = useState(0);
-  const [vol, setVol] = useState(80);
-  const [copied, setCopied] = useState(false);
-  const [filter, setFilter] = useState("");
-  const [showTop, setShowTop] = useState(false);
-  const [dragId, setDragId] = useState(null);
-  const [overId, setOverId] = useState(null);
-  const [adminToken, setAdminToken] = useState("");
-  const [adminOpen, setAdminOpen] = useState(false);
-  const [pw, setPw] = useState("");
-  const [adminErr, setAdminErr] = useState("");
+  const [token, setToken] = useState("");
+  const [pin, setPin] = useState("");
+  const [joined, setJoined] = useState(false);
+  const [members, setMembers] = useState([]);
+  const [tab, setTab] = useState("musik");
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState(null);
+  const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
-  const player = useRef(null);
-  const ready = useRef(false);
-  const loaded = useRef(null);
-  const seeking = useRef(false);
-  const listRef = useRef(null);
-  const roomRef = useRef(room);
-  roomRef.current = room;
-  const tokenRef = useRef("");
-  tokenRef.current = adminToken;
-  const isAdmin = !!adminToken;
-  const canControl = !room.locked || isAdmin;
+  const [local, setLocal] = useState([]);
+  const [filter, setFilter] = useState("");
+  const [vol, setVol] = useState(80);
+  const [muted, setMuted] = useState(false);
+  const [drag, setDrag] = useState(null);
+  const [over, setOver] = useState(null);
+  const [djOpen, setDjOpen] = useState(false);
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [now, setNow] = useState(0);
+  const [scrub, setScrub] = useState(null);
 
-  useEffect(() => { setAdminToken(localStorage.getItem(`jr-admin-${code}`) || ""); }, [code]);
+  const host = useRef(null), offset = useRef(0), bestRtt = useRef(Infinity), pollMs = useRef(1500), noticeT = useRef(0);
+  const R = useRef({}); // nilai terbaru untuk dipakai di dalam timer
+  R.current = { room, name, token, me, joined };
+  const clock = useCallback(() => Date.now() + offset.current, []);
 
-  useEffect(() => { setName(localStorage.getItem("jr-name") || "Tamu" + Math.floor(Math.random() * 90 + 10)); }, []);
-
-  const send = useCallback(async (body) => {
-    const res = await fetch(`/api/room/${code}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, admin: tokenRef.current }) });
-    if (res.ok) setRoom(await res.json());
-    else if (res.status === 403) {
-      const d = await res.json().catch(() => null);
-      if (d?.room) setRoom(d.room);
-      if (tokenRef.current) { localStorage.removeItem(`jr-admin-${code}`); setAdminToken(""); }
-      setNotice("Room dikunci. Hanya admin yang bisa melakukan ini.");
-      setTimeout(() => setNotice(""), 3500);
-    }
+  useEffect(() => {
+    let id = ls.get("jr-id"); if (!id) ls.set("jr-id", (id = rid()));
+    setMe(id);
+    setName(ls.get("jr-name") || "Tamu" + Math.floor(Math.random() * 90 + 10));
+    setToken(ls.get(`jr-dj-${code}`));
+    const v = parseInt(ls.get("jr-vol"), 10); if (v >= 0 && v <= 100) setVol(v);
   }, [code]);
 
-  async function adminLogin(e) {
-    e.preventDefault(); setAdminErr("");
-    const res = await fetch(`/api/room/${code}/admin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "login", password: pw }) });
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok) return setAdminErr(d.error || "Gagal masuk");
-    localStorage.setItem(`jr-admin-${code}`, d.token);
-    setAdminToken(d.token); setAdminOpen(false); setPw("");
-  }
-  async function toggleLock() {
-    const res = await fetch(`/api/room/${code}/admin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: room.locked ? "unlock" : "lock", token: adminToken }) });
-    if (res.ok) setRoom((await res.json()).room);
-    else { localStorage.removeItem(`jr-admin-${code}`); setAdminToken(""); }
-  }
-  function adminLogout() { localStorage.removeItem(`jr-admin-${code}`); setAdminToken(""); }
+  const warn = useCallback((t) => { setNotice(t); clearTimeout(noticeT.current); noticeT.current = setTimeout(() => setNotice(""), 6000); }, []);
+  const tell = useCallback((text) => setLocal((l) => [...l.slice(-15), { id: rid(), t: clock(), text, bot: true, local: true }]), [clock]);
 
-  useEffect(() => {
-    let stop = false, running = false, timer;
-    const tick = async () => {
-      if (running) return;
-      running = true;
-      try {
-        const res = await fetch(`/api/room/${code}`, { cache: "no-store" });
-        if (res.status === 404) { running = false; return setMissing(true); }
-        if (res.ok && !stop) setRoom(await res.json());
-      } catch {}
-      running = false;
-      if (!stop) timer = setTimeout(tick, document.hidden ? POLL_HIDDEN : POLL_ACTIVE);
-    };
-    const onVis = () => { if (!document.hidden) { clearTimeout(timer); tick(); } };
-    document.addEventListener("visibilitychange", onVis);
-    tick();
-    return () => { stop = true; clearTimeout(timer); document.removeEventListener("visibilitychange", onVis); };
-  }, [code]);
-
-  useEffect(() => {
-    const init = () => {
-      player.current = new window.YT.Player("yt", {
-        height: "200", width: "200",
-        playerVars: { playsinline: 1, controls: 0, rel: 0 },
-        events: {
-          onReady: () => { ready.current = true; player.current.setVolume(80); sync(); },
-          onStateChange: (e) => {
-            setPlaying(e.data === 1 || e.data === 3);
-            if (e.data === 0) send({ action: "next", from: roomRef.current.current, auto: true });
-          },
-        },
-      });
-    };
-    if (window.YT?.Player) init();
-    else {
-      window.onYouTubeIframeAPIReady = init;
-      const s = document.createElement("script");
-      s.src = "https://www.youtube.com/iframe_api";
-      document.body.appendChild(s);
-    }
-  }, [send]);
-
-  useEffect(() => {
-    const t = setInterval(() => {
-      if (!ready.current || seeking.current) return;
-      setPos(player.current.getCurrentTime?.() || 0);
-      setDur(player.current.getDuration?.() || 0);
-    }, 500);
-    return () => clearInterval(t);
+  // Terima state dari server; abaikan jawaban lama yang datang terlambat.
+  const accept = useCallback((d, t0) => {
+    const t1 = Date.now();
+    if (d.now && t1 - t0 <= bestRtt.current + 20) { bestRtt.current = Math.min(bestRtt.current, t1 - t0); offset.current = d.now - (t0 + t1) / 2; }
+    if (d.poll) pollMs.current = d.poll;
+    if (d.room) setRoom((old) => (old && old.v > d.room.v ? old : d.room));
   }, []);
 
-  function sync() {
-    if (!ready.current) return;
-    const cur = roomRef.current.queue[roomRef.current.current];
-    if (cur && loaded.current !== cur.id) { loaded.current = cur.id; player.current.loadVideoById(cur.vid); setPos(0); }
-    if (!cur) { loaded.current = null; player.current.stopVideo(); setPlaying(false); setPos(0); setDur(0); }
+  const call = useCallback(async (path, body) => {
+    const t0 = Date.now();
+    try {
+      const res = await fetch(`/api/room/${code}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const d = await res.json();
+      accept({ room: d.room }, t0);
+      return { ok: res.ok, status: res.status, ...d };
+    } catch { return { ok: false, error: "Tidak bisa menghubungi server. Cek koneksimu." }; }
+  }, [code, accept]);
+
+  const send = useCallback(async (body) => {
+    const { name, token, me } = R.current;
+    const d = await call("", { ...body, by: name, me, admin: token });
+    if (!d.ok) warn(d.error === "locked" ? "Room dikunci. Hanya DJ yang bisa melakukan ini." : d.error);
+    return d.ok;
+  }, [call, warn]);
+
+  // Ambil state room secara berkala.
+  useEffect(() => {
+    let stop = false, timer;
+    const tick = async () => {
+      clearTimeout(timer);
+      const t0 = Date.now();
+      try {
+        const res = await fetch(`/api/room/${code}?v=${R.current.room?.v ?? ""}`, { cache: "no-store" });
+        const d = await res.json();
+        if (stop) return;
+        if (res.status === 404) return setMissing("Kode ini salah, atau room sudah tidak dipakai lebih dari 7 hari.");
+        if (!res.ok) { if (!R.current.room) return setMissing(d.error); }
+        else accept(d, t0);
+      } catch {}
+      if (!stop) timer = setTimeout(tick, document.hidden && !R.current.joined ? 30000 : pollMs.current);
+    };
+    const vis = () => { if (!document.hidden) tick(); };
+    document.addEventListener("visibilitychange", vis);
+    tick();
+    return () => { stop = true; clearTimeout(timer); document.removeEventListener("visibilitychange", vis); };
+  }, [code, accept]);
+
+  // Kabari server bahwa kita ada di sini.
+  const beat = useCallback(async () => {
+    const { name, me, joined } = R.current;
+    if (!me) return;
+    const d = await call("/presence", { me, name, on: joined });
+    if (d.ok) setMembers(d.members);
+  }, [call]);
+  const loadedRoom = !!room;
+  useEffect(() => {
+    if (!me || !loadedRoom) return;
+    beat();
+    const t = setInterval(beat, pollMs.current < 3000 ? 6000 : 20000);
+    const bye = () => navigator.sendBeacon?.(`/api/room/${code}/presence`, new Blob([JSON.stringify({ me, leave: true })], { type: "application/json" }));
+    window.addEventListener("pagehide", bye);
+    return () => { clearInterval(t); window.removeEventListener("pagehide", bye); };
+  }, [me, joined, loadedRoom, beat, code]);
+
+  useEffect(() => { const t = setInterval(() => setNow(clock()), 500); return () => clearInterval(t); }, [clock]);
+
+  const report = useCallback((action, playId) => { if (R.current.room?.playId === playId) send({ action, playId }); }, [send]);
+  const { dur: realDur, blocked, unblock } = usePlayer({ host, room, joined, clock, volume: muted ? 0 : vol, report, onFail: warn });
+
+  if (missing) return <main className="wrap"><h1>Room tidak bisa dibuka</h1><p className="lead">{missing}</p><Link className="btn" href="/">Kembali ke beranda</Link></main>;
+  if (!room) return <main className="wrap"><p className="lead">Membuka room {code}…</p></main>;
+
+  const cur = nowPlaying(room), isDJ = !!token, canControl = !room.locked || isDJ;
+  const live = !!cur?.live, dur = live ? 0 : realDur || cur?.dur || 0;
+  const pos = cur && !live ? Math.min(positionAt(room, now || room.startedAt), dur || Infinity) : 0;
+  const shownPos = scrub ?? pos;
+  const listeners = members.filter((m) => m.on).length;
+
+  const changeVol = (v) => { setVol(v); setMuted(false); ls.set("jr-vol", String(v)); };
+  const join = () => setJoined(true), leave = () => setJoined(false);
+  const skip = () => send({ action: "skip", playId: room.playId });
+
+  async function find(text) {
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(text)}`), d = await res.json();
+      return res.ok ? d : { error: d.error };
+    } catch { return { error: "Pencarian gagal. Cek koneksimu." }; }
   }
-  useEffect(sync, [room]);
-
-  const toggle = () => { if (!ready.current) return; playing ? player.current.pauseVideo() : player.current.playVideo(); };
-  const seek = (v) => { setPos(v); player.current?.seekTo(v, true); };
-  const changeVol = (v) => { setVol(v); player.current?.setVolume(v); };
-
   async function search(e) {
     e.preventDefault();
-    if (!q.trim()) return;
-    setLoading(true); setErr(""); setNote(""); setResults([]);
-    const res = await fetch(`/api/search?q=${encodeURIComponent(q.trim())}`);
-    const d = await res.json();
+    if (!q.trim() || loading) return;
+    setLoading(true); setFound(null);
+    setFound(await find(q.trim()));
     setLoading(false);
-    if (!res.ok) return setErr(d.error);
-    setResults(d.results); setNote(d.note || "");
-    if (!d.results.length) setErr("Tidak ada hasil.");
   }
-  function add(item) {
-    localStorage.setItem("jr-name", name);
-    send({ action: "add", item, by: name });
-    setResults([]); setQ(""); setNote("");
+  async function add(items) {
+    if (await send({ action: "add", items })) { setFound(null); setQ(""); }
+  }
+  async function station(id) { setBusy(id); await send({ action: "radio", station: id }); setBusy(""); }
+  async function radioLink(link) {
+    const d = await find(link);
+    if (d.error || !d.results.length) return warn(d.error || "Video tidak ditemukan.");
+    send({ action: "radio", item: { ...d.results[0], live: true } });
   }
   function move(id, to) {
-    const q2 = roomRef.current.queue.slice();
-    const from = q2.findIndex((x) => x.id === id);
-    if (!canControl || from < 0 || to < 0 || to >= q2.length || from === to) return;
-    const curId = q2[roomRef.current.current]?.id;
-    const [item] = q2.splice(from, 1);
-    q2.splice(to, 0, item);
-    setRoom({ ...roomRef.current, queue: q2, current: curId ? q2.findIndex((x) => x.id === curId) : roomRef.current.current });
+    const list = room.queue.slice(), from = list.findIndex((x) => x.id === id);
+    if (!canControl || from < 0 || to < 0 || to >= list.length || from === to) return;
+    const curId = list[room.current]?.id, [item] = list.splice(from, 1);
+    list.splice(to, 0, item);
+    setRoom({ ...room, queue: list, current: curId ? list.findIndex((x) => x.id === curId) : room.current });
     send({ action: "move", id, to });
   }
-  function copy() { navigator.clipboard?.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+  async function copy() {
+    try { await navigator.clipboard.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+    catch { warn(`Salin manual: ${window.location.href}`); }
+  }
+  async function djLogin(e) {
+    e.preventDefault();
+    const d = await call("/admin", { action: "login", password: pw });
+    if (!d.ok) return warn(d.error);
+    ls.set(`jr-dj-${code}`, d.token); setToken(d.token); setPin(d.pin); setPw(""); setDjOpen(false);
+  }
+  const dropDJ = () => { ls.set(`jr-dj-${code}`, ""); setToken(""); setPin(""); };
+  async function djCall(action) {
+    const d = await call("/admin", { action, token, by: name });
+    if (d.status === 403) dropDJ();
+    if (!d.ok) return warn(d.error);
+    if (d.pin) setPin(d.pin);
+  }
 
-  if (missing) return <main className="wrap"><h1>Room tidak ada</h1><p className="lead">Room mungkin sudah kedaluwarsa.</p><Link className="btn" href="/">Kembali</Link></main>;
-  const cur = room.queue[room.current];
-  const pct = dur ? (pos / dur) * 100 : 0;
+  // Kotak chat: teks biasa = chat, diawali "/" atau "!" = perintah.
+  async function run(input) {
+    const c = parse(input);
+    if (!c) return send({ action: "chat", text: input });
+    const { cmd, arg } = c, n = parseInt(arg, 10), song = room.queue[n - 1];
+    const need = (t) => tell(t);
+    switch (cmd) {
+      case "play": {
+        if (!arg) return room.paused ? send({ action: "resume" }) : need("Tulis judulnya, contoh: /play dewa 19 kangen");
+        const d = await find(arg);
+        if (d.error || !d.results.length) return tell(d.error || "Tidak ada hasil.");
+        return send({ action: "add", items: d.playlist ? d.results : [d.results[0]] });
+      }
+      case "skip": return cur ? skip() : need("Tidak ada lagu yang sedang diputar.");
+      case "seek": {
+        const t = parseTime(arg);
+        if (t === null) return need("Contoh: /seek 1:30");
+        return live ? need("Siaran live tidak bisa digeser.") : send({ action: "seek", pos: t });
+      }
+      case "lofi": {
+        if (/^https?:/.test(arg)) return radioLink(arg);
+        const k = arg.toLowerCase(), s = !k ? STATIONS[0] : STATIONS.find((x) => x.id === k || x.name.toLowerCase().includes(k));
+        if (/^(off|mati|stop)$/.test(k)) return send({ action: "radioOff" });
+        return s ? station(s.id) : need("Stasiun: " + STATIONS.map((x) => x.id).join(", "));
+      }
+      case "playlist": return room.radio ? send({ action: "radioOff" }) : need("Radio sedang mati.");
+      case "queue": {
+        if (!room.queue.length) return need("Antrean kosong.");
+        const from = Math.min(room.current, room.queue.length - 1), part = room.queue.slice(from, from + 10);
+        return need(part.map((s, i) => `${from + i + 1}. ${s.title}${from + i === room.current ? "  ◄ sekarang" : ""}`).join("\n") + (room.queue.length > from + 10 ? `\n…dan ${room.queue.length - from - 10} lagu lagi` : ""));
+      }
+      case "np": return need(cur ? `${cur.title}\n${live ? "Siaran live" : `${fmt(pos)} / ${fmt(dur)}`}${cur.by ? `, diminta ${cur.by}` : ""}` : "Tidak ada lagu yang sedang diputar.");
+      case "loop": return send({ action: "loop", mode: arg.toLowerCase() || { off: "track", track: "queue", queue: "off" }[room.loop] });
+      case "jump": return song ? send({ action: "jump", index: n - 1 }) : need("Nomor lagu tidak ada di antrean.");
+      case "remove": return song ? send({ action: "remove", id: song.id }) : need("Nomor lagu tidak ada di antrean.");
+      case "move": {
+        const [a, b] = arg.split(/\s+/).map(Number);
+        return room.queue[a - 1] && room.queue[b - 1] ? move(room.queue[a - 1].id, b - 1) : need("Contoh: /move 5 2");
+      }
+      case "volume": return n >= 0 && n <= 100 ? (changeVol(n), need(`Volume kamu: ${n}%`)) : need("Contoh: /volume 50");
+      case "join": return join();
+      case "leave": return leave();
+      case "help": return need(COMMANDS.map((x) => `/${x.name}${x.args ? ` <${x.args}>` : ""}: ${x.help}`).join("\n"));
+      case null: return need(`Perintah "${c.typed}" tidak ada. Ketik /help untuk daftarnya.`);
+      default: return send({ action: cmd }); // pause, resume, shuffle, clear, stop
+    }
+  }
+
   const kw = filter.trim().toLowerCase();
-  const shown = room.queue.map((song, idx) => ({ song, idx })).filter(({ song }) => !kw || song.title.toLowerCase().includes(kw) || (song.by || "").toLowerCase().includes(kw));
-  return (
-    <>
-      <main className="wrap room">
-        <div className="bar">
-          <Link href="/" className="btn alt">Beranda</Link>
-          <div className="adm">
-            {room.locked && <span className="badge">Room dikunci</span>}
-            {isAdmin ? (
-              <>
-                <button className="btn alt" onClick={toggleLock}>{room.locked ? "Buka kunci" : "Kunci room"}</button>
-                <button className="ghost" onClick={adminLogout}>Keluar admin</button>
-              </>
-            ) : (
-              <button className="btn alt" onClick={() => setAdminOpen((o) => !o)}>Admin</button>
-            )}
-          </div>
-          <div>
-            <span className="empty">{copied ? "Kode disalin" : "Kode room"} </span>
-            <span className="code" onClick={copy} title="Klik untuk menyalin">{code}</span>
-          </div>
-        </div>
+  const shown = room.queue.map((s, i) => ({ s, i })).filter(({ s }) => !kw || s.title.toLowerCase().includes(kw) || s.by?.toLowerCase().includes(kw));
 
-        {adminOpen && !isAdmin && (
-          <form className="adminform" onSubmit={adminLogin}>
-            <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Password admin" aria-label="Password admin" autoFocus />
-            <button className="btn" disabled={!pw}>Masuk</button>
-            {adminErr && <span className="err" role="alert">{adminErr}</span>}
-          </form>
-        )}
-        {notice && <p className="err" role="alert">{notice}</p>}
-        <form onSubmit={search}>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Namamu" aria-label="Namamu" style={{ maxWidth: 220 }} />
-          <div className="search">
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Judul lagu, link YouTube, atau link Spotify" aria-label="Cari lagu" />
-            <button className="btn" disabled={loading}>{loading ? "Mencari…" : "Cari"}</button>
-          </div>
+  return (
+    <div className="app">
+      <header className="top">
+        <Link href="/" className="brand">Jamroom</Link>
+        <button className="code" onClick={copy} title="Klik untuk menyalin link room">{code}</button>
+        <span className="empty hint">{copied ? "Link disalin" : "Klik kode untuk menyalin link"}</span>
+        {room.locked && <span className="badge">Dikunci</span>}
+        <div className="dj">
+          {isDJ ? (
+            <>
+              {pin ? <span className="empty">PIN DJ <b>{pin}</b></span> : <button className="ghost" onClick={() => djCall("pin")}>Lihat PIN DJ</button>}
+              <button className="btn alt" onClick={() => djCall(room.locked ? "unlock" : "lock")}>{room.locked ? "Buka kunci" : "Kunci room"}</button>
+              <button className="ghost" onClick={dropDJ}>Lepas DJ</button>
+            </>
+          ) : djOpen ? (
+            <form onSubmit={djLogin}>
+              <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="PIN DJ" aria-label="PIN DJ" autoFocus />
+              <button className="btn" disabled={!pw}>Masuk</button>
+              <button type="button" className="ghost" onClick={() => setDjOpen(false)}>Batal</button>
+            </form>
+          ) : <button className="btn alt" onClick={() => setDjOpen(true)}>Jadi DJ</button>}
+        </div>
+      </header>
+
+      <section className="stage">
+        <div className="video">
+          <div className="yt" ref={host} hidden={!joined} />
+          {!joined && (
+            <div className="gate" style={cur ? { backgroundImage: `linear-gradient(#0009,#000c),url(${cur.thumb})` } : undefined}>
+              <button className="btn" onClick={join}>Gabung dan dengarkan</button>
+            </div>
+          )}
+        </div>
+        <div className="info">
+          <p className="state">{!cur ? "Tidak ada musik" : room.paused ? "Dijeda" : room.radio ? <><span className="dot" />Radio 24/7</> : "Sedang diputar"}</p>
+          <h1>{cur ? cur.title : "Antrean kosong"}</h1>
+          <p className="empty">
+            {!cur ? "Cari lagu di bawah, atau nyalakan radio lofi." : room.radio ? `Siaran live dari ${room.radio.channel || "YouTube"}` : `Diminta ${cur.by}`}
+          </p>
+          {room.locked && !isDJ && room.votes > 0 && <p className="empty">{room.votes} suara untuk melewati lagu ini</p>}
+          {joined && blocked && !room.paused && <button className="btn" onClick={unblock}>Lanjutkan di perangkat ini</button>}
+          {room.radio && canControl && <button className="btn alt" onClick={() => send({ action: "radioOff" })}>Kembali ke playlist</button>}
+        </div>
+      </section>
+
+      <nav className="tabs" aria-label="Bagian room">
+        {[["musik", "Musik"], ["radio", "Radio 24/7"], ["chat", "Chat"]].map(([k, v]) => <button key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{v}</button>)}
+      </nav>
+
+      <aside className={"side" + (tab === "radio" ? " show" : "")}>
+        <Radio room={room} canControl={canControl} busy={busy} onStation={station} onLink={radioLink} onOff={() => send({ action: "radioOff" })} onAuto={(on) => send({ action: "autoRadio", on })} />
+        <section className="voice">
+          <h2>Mendengarkan · {listeners}</h2>
+          <ul>
+            {members.map((m) => <li key={m.id} className={m.on ? "" : "off"}><span className="av" aria-hidden="true">{m.name[0]?.toUpperCase()}</span><span className="nm">{m.name}{m.id === me ? " (kamu)" : ""}</span>{!m.on && <small>belum gabung</small>}</li>)}
+          </ul>
+          <input value={name} maxLength={20} onChange={(e) => setName(e.target.value)} onBlur={() => { ls.set("jr-name", name.trim()); beat(); }} placeholder="Namamu" aria-label="Namamu" />
+          {joined && <button className="btn alt wide" onClick={leave}>Berhenti mendengarkan</button>}
+        </section>
+      </aside>
+
+      <main className={"music" + (tab === "musik" ? " show" : "")}>
+        <form className="search" onSubmit={search}>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Judul lagu, link YouTube, playlist, atau Spotify" aria-label="Cari lagu" />
+          <button className="btn" disabled={loading}>{loading ? "Mencari…" : "Cari"}</button>
         </form>
-        {err && <p className="err" role="alert">{err}</p>}
-        {note && <p className="empty">{note}</p>}
-        {results.length > 0 && (
-          <div className="panel results">
-            {results.map((r) => (
+        {found && (
+          <div className="results">
+            <div className="rhead">
+              <span className={found.error ? "err" : "empty"}>{found.error || found.note || (found.playlist ? `${found.playlist} · ${found.results.length} lagu` : `${found.results.length} hasil`)}</span>
+              {found.playlist && <button className="btn" onClick={() => add(found.results)}>Tambah semua</button>}
+              <button className="ic" onClick={() => setFound(null)} aria-label="Tutup hasil pencarian">{I.close}</button>
+            </div>
+            {found.results?.map((r) => (
               <div className="row" key={r.vid}>
                 <img src={r.thumb} alt="" />
-                <div className="t"><b>{r.title}</b></div>
-                <button className="btn" onClick={() => add(r)}>Tambah</button>
+                <div className="t"><b>{r.title}</b><small>{[r.channel, r.live ? "live" : r.dur ? fmt(r.dur) : ""].filter(Boolean).join(" · ")}</small></div>
+                <button className="btn sm" onClick={() => add([r])}>Tambah</button>
               </div>
             ))}
           </div>
         )}
-
-        <section className="queue">
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-          <h2 style={{ margin: 0 }}>Antrean · {room.queue.length} lagu</h2>
-          <button className="btn alt" disabled={room.queue.length < 2 || !canControl} onClick={() => send({ action: "shuffle" })}>Acak</button>
+        <div className="qhead">
+          <h2>Antrean · {room.queue.length} lagu</h2>
+          {room.queue.length > 5 && <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Saring antrean" aria-label="Saring antrean" />}
+          <button className="ghost" disabled={!canControl || room.queue.length < 2} onClick={() => send({ action: "clear" })}>Kosongkan</button>
         </div>
-        {room.queue.length === 0 && <p className="empty">Antrean masih kosong. Cari lagu lalu tekan Tambah.</p>}
-        {room.queue.length > 0 && (
-          <div className="filter">
-            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Cari lagu di antrean…" aria-label="Cari lagu di antrean" />
-            {filter && <button className="ghost" onClick={() => setFilter("")} aria-label="Hapus pencarian">Hapus</button>}
-          </div>
-        )}
-        {kw && <p className="empty">{shown.length} dari {room.queue.length} lagu cocok{shown.length === 0 ? ". Tidak ada lagu yang cocok." : ""}</p>}
-        <div className="qlist" ref={listRef} onScroll={(e) => setShowTop(e.currentTarget.scrollTop > 400)}>
-        {shown.map(({ song: s, idx: i }) => (
-          <div
-            className={"row" + (i === room.current ? " cur" : "") + (overId === s.id && dragId !== s.id ? " over" : "")}
-            key={s.id}
-            draggable={!kw && canControl}
-            onDragStart={(e) => { setDragId(s.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", s.id); }}
-            onDragOver={(e) => { if (dragId) { e.preventDefault(); if (overId !== s.id) setOverId(s.id); } }}
-            onDrop={(e) => { e.preventDefault(); if (dragId && dragId !== s.id) move(dragId, i); setDragId(null); setOverId(null); }}
-            onDragEnd={() => { setDragId(null); setOverId(null); }}
-          >
-            {!kw && canControl && <span className="grip" title="Seret untuk memindahkan" aria-hidden="true">⠿</span>}
-            <span className="n">{i === room.current && playing ? "♪" : i + 1}</span>
-            <img src={s.thumb} alt="" draggable={false} />
-            <div className="t"><b>{s.title}</b><small>{i < room.current ? "Sudah diputar · " : ""}Ditambah {s.by}</small></div>
-            {canControl && i !== room.current && <button className="ghost" onClick={() => send({ action: "jump", index: i })}>Putar</button>}
-            {canControl && room.current < room.queue.length && i !== room.current && i !== room.current + 1 && (
-              <button className="ghost" title="Putar setelah lagu ini" onClick={() => move(s.id, i < room.current ? room.current : room.current + 1)}>Berikutnya</button>
-            )}
-            {!kw && canControl && <button className="ghost" aria-label={`Naikkan ${s.title}`} disabled={i === 0} onClick={() => move(s.id, i - 1)}>▲</button>}
-            {!kw && canControl && <button className="ghost" aria-label={`Turunkan ${s.title}`} disabled={i === room.queue.length - 1} onClick={() => move(s.id, i + 1)}>▼</button>}
-            {canControl && <button className="ghost" onClick={() => send({ action: "remove", id: s.id })} aria-label={`Hapus ${s.title}`}>Hapus</button>}
-          </div>
-        ))}
+        {!room.queue.length && <p className="empty">Belum ada lagu. Cari di atas, lalu tekan Tambah.</p>}
+        {kw && !shown.length && <p className="empty">Tidak ada lagu yang cocok dengan "{filter}".</p>}
+        <div className="qlist">
+          {shown.map(({ s, i }) => {
+            const isCur = i === room.current, drg = !kw && canControl;
+            return (
+              <div key={s.id} className={"row" + (isCur ? " cur" : i < room.current ? " past" : "") + (over === s.id && drag !== s.id ? " over" : "")} draggable={drg}
+                onDragStart={(e) => { setDrag(s.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", s.id); }}
+                onDragOver={(e) => { if (drag) { e.preventDefault(); if (over !== s.id) setOver(s.id); } }}
+                onDrop={(e) => { e.preventDefault(); if (drag && drag !== s.id) move(drag, i); setDrag(null); setOver(null); }}
+                onDragEnd={() => { setDrag(null); setOver(null); }}>
+                <span className="n">{isCur && !room.radio ? "♪" : i + 1}</span>
+                <img src={s.thumb} alt="" draggable={false} />
+                <div className="t"><b title={s.title}>{s.title}</b><small>{s.bad ? "Tidak bisa diputar · " : isCur && room.radio ? "Menunggu radio selesai · " : ""}{s.by}{s.dur ? ` · ${fmt(s.dur)}` : ""}</small></div>
+                {canControl && (
+                  <div className="acts">
+                    {(!isCur || room.radio) && <button className="ghost" onClick={() => send({ action: "jump", index: i })}>Putar</button>}
+                    {drg && <button className="ic" aria-label={`Naikkan ${s.title}`} disabled={i === 0} onClick={() => move(s.id, i - 1)}>{I.up}</button>}
+                    {drg && <button className="ic" aria-label={`Turunkan ${s.title}`} disabled={i === room.queue.length - 1} onClick={() => move(s.id, i + 1)}>{I.down}</button>}
+                    <button className="ic" aria-label={`Hapus ${s.title}`} onClick={() => send({ action: "remove", id: s.id })}>{I.close}</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
-        </section>
       </main>
 
-      {showTop && (
-        <button className="to-top" onClick={() => listRef.current?.scrollTo({ top: 0, behavior: "smooth" })} aria-label="Kembali ke atas" title="Kembali ke atas">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 7l-7 7 1.4 1.4L12 9.8l5.6 5.6L19 14z" /></svg>
-        </button>
-      )}
+      <aside className={"chat" + (tab === "chat" ? " show" : "")}><Chat log={room.log} local={local} onSubmit={run} /></aside>
 
-      <div className="yt-hidden" aria-hidden="true"><div id="yt" /></div>
+      {notice && <p className="toast" role="alert">{notice}</p>}
 
-      <footer className="player-bar">
-        <div className="np">
-          {cur ? <img src={cur.thumb} alt="" /> : <img alt="" />}
-          <div style={{ minWidth: 0 }}>
-            <b>{cur ? cur.title : "Belum ada lagu"}</b>
-            <small className="empty">{cur ? `Ditambah ${cur.by}` : "Tambahkan lagu untuk mulai"}</small>
-          </div>
+      <footer className="bar">
+        <div className="btns">
+          <button className="ic" aria-label="Acak antrean" title="Acak antrean" disabled={room.queue.length < 2 || !canControl} onClick={() => send({ action: "shuffle" })}>{I.shuffle}</button>
+          <button className="ic" aria-label="Lagu sebelumnya" title="Lagu sebelumnya" disabled={room.current <= 0 || !!room.radio || !canControl} onClick={() => send({ action: "jump", index: room.current - 1 })}>{I.prev}</button>
+          <button className="ic pp" aria-label={cur && !room.paused ? "Jeda" : "Putar"} disabled={!cur || !canControl} onClick={() => send({ action: room.paused ? "resume" : "pause" })}>{cur && !room.paused ? I.pause : I.play}</button>
+          <button className="ic" aria-label={room.radio ? "Stasiun berikutnya" : canControl ? "Lagu berikutnya" : "Voting untuk melewati"} title={room.radio ? "Stasiun berikutnya" : canControl ? "Lagu berikutnya" : "Voting untuk melewati"} disabled={!cur} onClick={skip}>{I.next}</button>
+          <button className={"ic loop" + (room.loop !== "off" ? " on" : "")} aria-label={LOOP[room.loop]} title={LOOP[room.loop]} disabled={!canControl} onClick={() => send({ action: "loop", mode: { off: "queue", queue: "track", track: "off" }[room.loop] })}>{I.loop}{room.loop === "track" && <sup>1</sup>}</button>
         </div>
-        <div className="ctrl">
-          <div className="btns">
-            <button className="ic" aria-label="Acak antrean" title="Acak antrean" disabled={room.queue.length < 2 || !canControl} onClick={() => send({ action: "shuffle" })}>{I.shuffle}</button>
-            <button className="ic" aria-label="Sebelumnya" disabled={room.current <= 0 || !canControl} onClick={() => send({ action: "jump", index: room.current - 1 })}>{I.prev}</button>
-            <button className="ic pp" aria-label={playing ? "Jeda" : "Putar"} disabled={!cur} onClick={toggle}>{playing ? I.pause : I.play}</button>
-            <button className="ic" aria-label="Berikutnya" disabled={!cur || !canControl} onClick={() => send({ action: "next", from: room.current })}>{I.next}</button>
-          </div>
-          <div className="seek">
-            <span>{fmt(pos)}</span>
-            <input type="range" min="0" max={dur || 1} step="1" value={Math.min(pos, dur || 1)} style={{ "--p": pct + "%" }} aria-label="Posisi lagu" disabled={!cur}
-              onPointerDown={() => (seeking.current = true)} onPointerUp={() => (seeking.current = false)}
-              onChange={(e) => seek(+e.target.value)} />
-            <span>{fmt(dur)}</span>
-          </div>
+        <div className="seek">
+          {live ? <span className="livebar"><span className="dot" />LIVE</span> : (
+            <>
+              <span>{fmt(shownPos)}</span>
+              <input type="range" min="0" max={dur || 1} step="1" value={Math.min(shownPos, dur || 1)} style={{ "--p": (dur ? (shownPos / dur) * 100 : 0) + "%" }} aria-label="Posisi lagu" disabled={!cur || !dur || !canControl}
+                onChange={(e) => setScrub(+e.target.value)}
+                onPointerUp={() => { if (scrub !== null) { send({ action: "seek", pos: scrub }).then(() => setScrub(null)); } }}
+                onKeyUp={() => { if (scrub !== null) { send({ action: "seek", pos: scrub }).then(() => setScrub(null)); } }} />
+              <span>{fmt(dur)}</span>
+            </>
+          )}
         </div>
         <div className="vol">
-          <span className="ic">{I.vol}</span>
-          <input type="range" min="0" max="100" value={vol} style={{ "--p": vol + "%" }} aria-label="Volume" onChange={(e) => changeVol(+e.target.value)} />
+          <button className="ic" aria-label={muted ? "Bunyikan" : "Bisukan"} onClick={() => setMuted(!muted)}>{muted || vol === 0 ? I.mute : I.vol}</button>
+          <input type="range" min="0" max="100" value={muted ? 0 : vol} style={{ "--p": (muted ? 0 : vol) + "%" }} aria-label="Volume di perangkatmu" onChange={(e) => changeVol(+e.target.value)} />
         </div>
       </footer>
-    </>
+    </div>
   );
 }

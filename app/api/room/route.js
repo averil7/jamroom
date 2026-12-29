@@ -1,16 +1,14 @@
-import { NextResponse } from "next/server";
-import { redis, key, TTL } from "@/lib/redis";
-const CH = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-export async function POST() {
-  try {
-    for (let i = 0; i < 8; i++) {
-      let code = "";
-      for (let j = 0; j < 6; j++) code += CH[Math.floor(Math.random() * CH.length)];
-      const ok = await redis.set(key(code), { queue: [], current: 0 }, { nx: true, ex: TTL });
-      if (ok) return NextResponse.json({ code });
-    }
-    return NextResponse.json({ error: "Gagal membuat kode unik" }, { status: 500 });
-  } catch (e) {
-    return NextResponse.json({ error: "Redis belum terhubung. Cek environment variable." }, { status: 500 });
+import { store } from "@/lib/store";
+import { newRoom } from "@/lib/room";
+import { tokenFor } from "@/lib/admin";
+import { route, json } from "@/lib/http";
+
+const CH = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 huruf, tanpa I, O, 0, 1
+export const POST = route(async () => {
+  for (let i = 0; i < 8; i++) {
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => CH[b % 32]).join("");
+    const room = newRoom();
+    if (await store().create(code, room)) return json({ code, token: tokenFor(room, code) });
   }
-}
+  return json({ error: "Gagal membuat kode unik" }, 500);
+});
