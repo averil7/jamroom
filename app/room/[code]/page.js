@@ -57,7 +57,7 @@ export default function Room({ params }) {
     const v = parseInt(ls.get("jr-vol"), 10); if (v >= 0 && v <= 100) setVol(v);
   }, [code]);
 
-  const warn = useCallback((t) => { setNotice(t); clearTimeout(noticeT.current); noticeT.current = setTimeout(() => setNotice(""), 6000); }, []);
+  const warn = useCallback((t) => { setNotice(t); clearTimeout(noticeT.current); noticeT.current = setTimeout(() => setNotice(""), 9000); }, []);
   const tell = useCallback((text) => setLocal((l) => [...l.slice(-15), { id: rid(), t: clock(), text, bot: true, local: true }]), [clock]);
 
   // Terima state dari server; abaikan jawaban lama yang datang terlambat.
