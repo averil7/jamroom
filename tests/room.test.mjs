@@ -35,6 +35,20 @@ test("loop lagu, loop antrean, dan lagu rusak tidak membuat putaran tanpa akhir"
   act("error", { playId: room.playId }); act("error", { playId: room.playId });
   assert.equal(nowPlaying(room), null);
 });
+test("gagal di satu perangkat tidak melompati lagu orang lain", () => {
+  const { room, act } = setup();
+  act("error", { playId: room.playId }, { listeners: 3 }); act("error", { playId: room.playId }, { listeners: 3 });
+  assert.equal(room.current, 0);
+  act("error", { playId: room.playId }, { listeners: 3, member: "bbbbbb" }); assert.equal(room.current, 1);
+});
+test("perangkat yang ditolak YouTube tidak menghabiskan antrean atau memutar stasiun tanpa henti", () => {
+  const { room, act } = setup(20);
+  for (let i = 0; i < 10 && !room.paused; i++) act("error", { playId: room.playId });
+  assert.ok(room.paused); assert.equal(room.current, 2);
+  const b = setup(0); b.act("radio", {}, { station: lofi });
+  let n = 0; while (b.room.radio && n < 20) { n++; b.act("error", { playId: b.room.playId }, { station: { ...lofi, id: "s" + n } }); }
+  assert.equal(n, 3);
+});
 test("radio menyimpan posisi playlist dan mengembalikannya", () => {
   const { room, act, at } = setup();
   at(31000); act("radio", {}, { station: lofi });

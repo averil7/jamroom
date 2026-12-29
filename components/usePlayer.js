@@ -64,7 +64,7 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
             if (e.data === PLAYING) { stuck.current = 0; setBlocked(false); setDur(p.current.getDuration() || 0); }
           },
           onError: (e) => {
-            if ([2, 100, 101, 150].includes(e.data)) latest.current.report("error", loaded.current);
+            if ([2, 100, 101, 150].includes(e.data)) { latest.current.onFail("YouTube menolak memutar video ini di perangkatmu."); latest.current.report("error", loaded.current); }
             else latest.current.onFail(`Pemutar YouTube bermasalah (kode ${e.data}). Coba muat ulang halaman.`);
           },
         },

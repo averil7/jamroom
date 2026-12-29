@@ -33,7 +33,7 @@ export const POST = route(async (_, { code }, b) => {
   if (!peek) return notFound();
   const station = await stationFor(peek, b);
   let listeners = 1;
-  if (b.action === "skip" && peek.locked) {
+  if (b.action === "error" || (b.action === "skip" && peek.locked)) {
     const { members } = await store().presence(code);
     listeners = Object.values(members).filter((m) => m.on && Date.now() - m.t < 75e3).length;
   }
