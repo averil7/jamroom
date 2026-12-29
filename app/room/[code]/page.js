@@ -14,6 +14,7 @@ const ls = {
   set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} },
 };
 const LOOP = { off: "Loop mati", track: "Ulangi lagu", queue: "Ulangi antrean" };
+const noImg = (e) => { e.currentTarget.style.visibility = "hidden"; }; // gambar gagal dimuat: kosongkan saja
 const rid = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
 
 export default function Room({ params }) {
@@ -276,7 +277,7 @@ export default function Room({ params }) {
       <section className="stage">
         <div className={isYt && joined ? "video" : "cover"}>
           <div className="yt" ref={host} hidden={!isYt || !joined} />
-          {!(isYt && joined) && (cur?.thumb ? <img src={cur.thumb} alt="" /> : <span className={"eq big" + (cur && !room.paused ? " run" : "")} aria-hidden="true"><i /><i /><i /><i /><i /></span>)}
+          {!(isYt && joined) && (cur?.thumb ? <img key={cur.thumb} onError={noImg} src={cur.thumb} alt="" /> : <span className={"eq big" + (cur && !room.paused ? " run" : "")} aria-hidden="true"><i /><i /><i /><i /><i /></span>)}
         </div>
         <div className="info">
           <p className="state">{!cur ? "Tidak ada musik" : room.paused ? "Dijeda" : room.radio ? <><span className="dot" />Radio 24/7</> : "Sedang diputar"}</p>
@@ -335,7 +336,7 @@ export default function Room({ params }) {
             </div>
             {found.results?.map((r) => (
               <div className="row" key={r.vid}>
-                <img src={r.thumb || undefined} alt="" />
+                <img onError={noImg} src={r.thumb || undefined} alt="" />
                 <div className="t"><b title={r.title}>{r.title}</b><small>{[r.channel, r.live ? "live" : r.dur ? fmt(r.dur) : ""].filter(Boolean).join(" · ")}</small></div>
                 <button className="btn sm" onClick={() => add([r])}>{swap ? "Ganti" : "Tambah"}</button>
               </div>
@@ -359,7 +360,7 @@ export default function Room({ params }) {
                 onDrop={(e) => { e.preventDefault(); if (drag && drag !== s.id) move(drag, i); setDrag(null); setOver(null); }}
                 onDragEnd={() => { setDrag(null); setOver(null); }}>
                 <span className="n">{isCur && !room.radio ? "♪" : i + 1}</span>
-                <img src={s.thumb || undefined} alt="" draggable={false} />
+                <img onError={noImg} src={s.thumb || undefined} alt="" draggable={false} />
                 <div className="t"><b title={s.title}>{s.title}</b><small>{s.bad ? "Tidak bisa diputar · " : isCur && room.radio ? "Menunggu radio selesai · " : ""}{s.src === "au" ? (s.artist ? `${s.artist} · ` : "") : "YouTube · "}{s.by}{s.dur ? ` · ${fmt(s.dur)}` : ""}</small></div>
                 {canControl && (
                   <div className="acts">
