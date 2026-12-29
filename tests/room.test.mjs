@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { apply, newRoom, wakeUp, publicRoom, normalize } from "../lib/room.js";
-import { positionAt, nowPlaying, fmt } from "../lib/playback.js";
+import { positionAt, nowPlaying, audioUrl, fmt } from "../lib/playback.js";
 import { parse, parseTime, COMMANDS } from "../lib/commands.js";
+import { STATIONS } from "../lib/stations.js";
 import { collectVideos, seconds } from "../lib/youtube.js";
 
 const vid = (n) => `video${String(n).padStart(6, "0")}`;
-const lofi = { id: "lofi", name: "Lofi", vid: "rFZHOHl-L8A" };
+const lofi = { id: "lofi", name: "Lofi", channel: "x", url: "https://contoh.id/lofi" };
 function setup(n = 3) {
   const room = newRoom(1000);
   let now = 1000;
@@ -53,7 +54,7 @@ test("perangkat yang ditolak YouTube tidak menghabiskan antrean atau memutar sta
 test("radio menyimpan posisi playlist dan mengembalikannya", () => {
   const { room, act, at } = setup();
   at(31000); act("radio", {}, { station: lofi });
-  assert.equal(nowPlaying(room).vid, lofi.vid); assert.ok(nowPlaying(room).live);
+  assert.equal(audioUrl(nowPlaying(room)), lofi.url); assert.ok(nowPlaying(room).live);
   at(900000); act("radioOff");
   assert.equal(nowPlaying(room).title, "L0"); assert.equal(positionAt(room, 900000), 30);
 });
@@ -96,6 +97,20 @@ test("perintah dan waktu", () => {
   assert.equal(parse("halo semua"), null); assert.equal(parse("/ngawur").cmd, null);
   assert.equal(parseTime("1:30"), 90); assert.equal(parseTime("1:02:03"), 3723); assert.equal(parseTime("abc"), null);
   assert.equal(fmt(3723), "1:02:03"); assert.equal(new Set(COMMANDS.flatMap((c) => [c.name, ...(c.alias || [])])).size, COMMANDS.flatMap((c) => [c.name, ...(c.alias || [])]).length);
+});
+test("lagu audio, ganti sumber, dan pembaruan room lama", () => {
+  const { room, act } = setup(2);
+  assert.equal(audioUrl(nowPlaying(room)), null);
+  const id = room.queue[0].id, au = { src: "au", vid: "0KJm4aM", title: "Hindia", channel: "HINDIA", dur: 134, link: "https://audius.co/x" };
+  act("swap", { id, item: au });
+  assert.match(audioUrl(nowPlaying(room)), /audius\.co\/v1\/tracks\/0KJm4aM\/stream/); assert.equal(room.queue[0].id, id); assert.equal(room.queue[0].artist, "HINDIA");
+  assert.ok(act("add", { item: { src: "au", vid: "../x" } }).error);
+  const old = normalize({ queue: [{ id: "a", vid: vid(1), bad: true }], current: 0, radio: { id: "lofi", vid: "rFZHOHl-L8A" } });
+  assert.equal(old.radio, null); assert.equal(old.queue[0].bad, undefined);
+});
+test("semua stasiun memakai audio https dan bukan YouTube", () => {
+  assert.equal(new Set(STATIONS.map((s) => s.id)).size, STATIONS.length);
+  for (const s of STATIONS) { assert.match(s.url, /^https:\/\//); assert.doesNotMatch(s.url, /youtu/); }
 });
 // Bentuk data disalin dari jawaban asli YouTube, 29 Desember 2026.
 test("membaca dua bentuk data YouTube", () => {

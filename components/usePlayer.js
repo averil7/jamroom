@@ -1,6 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { nowPlaying, positionAt } from "@/lib/playback";
+import { audioUrl, nowPlaying, positionAt } from "@/lib/playback";
+
+const ENDED = 0, PLAYING = 1, PAUSED = 2, BUFFERING = 3;
 
 let api;
 const loadApi = () => (api ??= new Promise((ok, fail) => {
@@ -11,99 +13,158 @@ const loadApi = () => (api ??= new Promise((ok, fail) => {
   s.onerror = () => { api = null; fail(new Error("Pemutar YouTube gagal dimuat. Cek koneksi atau pemblokir iklan.")); };
   document.head.appendChild(s);
 }));
-const PLAYING = 1, ENDED = 0, PAUSED = 2, BUFFERING = 3;
 
-/**
- * Menjaga pemutar YouTube resmi tetap sama dengan state room.
- * host: ref elemen pembungkus, room: state room, clock(): jam server, report(action, playId): lapor habis/gagal.
- */
+// Dua mesin pemutar dengan antarmuka yang sama: <audio> untuk radio dan Audius, iframe resmi untuk YouTube.
+function audioEngine(on) {
+  const a = new Audio();
+  a.preload = "auto";
+  let url = "", live = false, dead = false;
+  const play = () => a.play().catch((e) => { if (!dead && e.name === "NotAllowedError") on.blocked(); });
+  a.onplaying = () => on.playing();
+  a.onended = () => url && on.ended();
+  a.onerror = () => url && !dead && on.error();
+  const start = (pos) => {
+    a.src = url;
+    if (pos) a.addEventListener("loadedmetadata", () => { a.currentTime = pos; }, { once: true });
+  };
+  return {
+    load(cur, pos, paused) { url = audioUrl(cur); live = cur.live; start(live ? 0 : pos); if (!paused) play(); },
+    play() { if (live) start(0); play(); }, // siaran live dimulai lagi dari detik sekarang
+    pause: () => a.pause(),
+    seek: (t) => { a.currentTime = t; },
+    time: () => a.currentTime,
+    dur: () => (Number.isFinite(a.duration) ? a.duration : 0),
+    state: () => (a.ended ? ENDED : a.paused ? PAUSED : a.readyState < 3 ? BUFFERING : PLAYING),
+    volume: (v) => { a.volume = v / 100; },
+    stop() { url = ""; a.pause(); a.removeAttribute("src"); a.load(); },
+    destroy() { dead = true; this.stop(); },
+  };
+}
+function youtubeEngine(host, on) {
+  const el = document.createElement("div");
+  host.replaceChildren(el);
+  let y = null, ready = false, dead = false, vol = 80, pending = null, loaded = false;
+  const opt = (cur, pos) => ({ videoId: cur.vid, ...(cur.live || !pos ? {} : { startSeconds: pos }) });
+  const run = ([cur, pos, paused]) => { loaded = true; paused ? y.cueVideoById(opt(cur, pos)) : y.loadVideoById(opt(cur, pos)); };
+  loadApi().then((YT) => {
+    if (dead) return;
+    y = new YT.Player(el, {
+      width: "100%", height: "100%",
+      playerVars: { playsinline: 1, controls: 0, rel: 0, disablekb: 1, origin: window.location.origin },
+      events: {
+        onReady: () => { if (dead) return; ready = true; y.setVolume(vol); if (pending) run(pending); pending = null; },
+        onStateChange: (e) => { if (!loaded) return; if (e.data === ENDED) on.ended(); if (e.data === PLAYING) on.playing(); },
+        onError: (e) => [2, 100, 101, 150].includes(e.data) ? on.error() : on.fail(`Pemutar YouTube bermasalah (kode ${e.data}). Coba muat ulang halaman.`),
+      },
+    });
+  }).catch((e) => on.fail(e.message));
+  return {
+    load(...x) { ready ? run(x) : (pending = x); },
+    play: () => { if (pending) pending[2] = false; else if (ready) y.playVideo(); },
+    pause: () => { if (pending) pending[2] = true; else if (ready) y.pauseVideo(); },
+    seek: (t) => ready && y.seekTo(t, true),
+    time: () => (ready ? y.getCurrentTime() || 0 : 0),
+    dur: () => (ready ? y.getDuration() || 0 : 0),
+    state: () => (ready && !pending ? y.getPlayerState() : BUFFERING),
+    isLive: () => !!(ready && y.getVideoData?.()?.isLive),
+    volume: (v) => { vol = v; if (ready) y.setVolume(v); },
+    stop() { loaded = false; pending = null; if (ready) y.stopVideo(); },
+    destroy() { dead = true; try { y?.destroy(); } catch {} host.replaceChildren(); },
+  };
+}
+
+/** Menjaga pemutar tetap sama dengan state room. clock(): jam server, report(action, playId): lapor habis/gagal. */
 export function usePlayer({ host, room, joined, clock, volume, report, onFail }) {
-  const p = useRef(null), ready = useRef(false), loaded = useRef(null), wasPaused = useRef(false), stuck = useRef(0);
-  const played = useRef(false), fails = useRef(0);
+  const engines = useRef({}), active = useRef(null), loaded = useRef(null), wasPaused = useRef(false), stuck = useRef(0), drops = useRef(0);
+  const played = useRef(false), fails = useRef(0); // khusus YouTube
   const [dur, setDur] = useState(0);
-  const [blocked, setBlocked] = useState(false); // browser menahan autoplay, atau pengguna menjeda videonya sendiri
-  // YouTube menolak browser ini (biasanya meminta login), bukan videonya yang rusak.
-  const [refused, setRefused] = useState(false);
+  const [blocked, setBlocked] = useState(false); // browser menahan autoplay, atau pengguna menjeda sendiri
+  const [refused, setRefused] = useState(false); // YouTube menolak browser ini
   const [attempt, setAttempt] = useState(0);
   const latest = useRef({});
   latest.current = { room, clock, volume, report, onFail };
 
+  const engine = useCallback((kind) => {
+    const say = (action) => loaded.current && latest.current.report(action, loaded.current);
+    const mine = (fn) => () => { if (active.current === kind && loaded.current) fn(); };
+    const on = {
+      playing: mine(() => { stuck.current = 0; setBlocked(false); if (kind === "yt") { fails.current = 0; played.current = true; setRefused(false); } setDur(engines.current[kind].dur()); }),
+      blocked: mine(() => setBlocked(true)),
+      fail: (m) => latest.current.onFail(m),
+      ended: mine(() => (kind === "audio" && nowPlaying(latest.current.room)?.live ? dropped() : say("ended"))),
+      error: mine(() => {
+        if (kind === "audio") return nowPlaying(latest.current.room)?.live ? dropped() : say("error");
+        // Kode 150 dipakai YouTube untuk "dilarang di-embed" dan juga "login dulu". Kalau browser ini belum pernah
+        // berhasil, atau gagal beruntun, anggap browsernya yang ditolak dan jangan lewati lagu untuk semua orang.
+        if (!played.current || ++fails.current >= 3) setRefused(true); else say("error");
+      }),
+    };
+    // Siaran radio kadang terputus: sambung ulang 3 kali sebelum menyerah.
+    const dropped = () => {
+      const id = loaded.current;
+      if (++drops.current > 3) return say("error");
+      setTimeout(() => { if (loaded.current === id && !latest.current.room.paused) engines.current.audio?.play(); }, 1500 * drops.current);
+    };
+    if (!engines.current[kind]) {
+      engines.current[kind] = kind === "audio" ? audioEngine(on) : youtubeEngine(host.current, on);
+      engines.current[kind].volume(latest.current.volume);
+    }
+    return engines.current[kind];
+  }, [host]);
+
   const sync = useCallback((tolerance = 1.2) => {
-    if (!ready.current) return;
-    const { room, clock } = latest.current, y = p.current, cur = room && nowPlaying(room);
-    if (!cur) { if (loaded.current) { y.stopVideo(); loaded.current = null; setDur(0); } return; }
-    const pos = positionAt(room, clock());
+    if (!engines.current.audio) return;
+    const { room, clock } = latest.current, cur = room && nowPlaying(room);
+    const old = engines.current[active.current];
+    if (!cur) { if (loaded.current) { old?.stop(); loaded.current = null; setDur(0); setRefused(false); setBlocked(false); } return; }
+    const pos = positionAt(room, clock()), kind = audioUrl(cur) ? "audio" : "yt";
     if (loaded.current !== room.playId) {
-      loaded.current = room.playId; stuck.current = 0; setDur(0); setBlocked(false); setRefused(false);
-      const opt = { videoId: cur.vid, ...(cur.live || pos < 3 ? {} : { startSeconds: pos }) };
-      room.paused ? y.cueVideoById(opt) : y.loadVideoById(opt);
-      wasPaused.current = room.paused;
+      if (active.current !== kind) old?.stop();
+      active.current = kind; loaded.current = room.playId; wasPaused.current = room.paused;
+      stuck.current = 0; drops.current = 0; setDur(0); setBlocked(false); setRefused(false);
+      engine(kind).load(cur, pos < 3 ? 0 : pos, room.paused);
       return;
     }
-    const st = y.getPlayerState();
-    const live = cur.live || !!y.getVideoData?.()?.isLive; // siaran live tidak punya posisi bersama
-    if (room.paused) { if (st === PLAYING || st === BUFFERING) y.pauseVideo(); if (!live && Math.abs(y.getCurrentTime() - pos) > tolerance) y.seekTo(pos, true); }
-    else {
-      if (wasPaused.current) y.playVideo();
-      if (!live && (st === PLAYING || wasPaused.current) && Math.abs(y.getCurrentTime() - pos) > tolerance) y.seekTo(pos, true);
-    }
+    const e = engine(kind), st = e.state(), live = cur.live || e.isLive?.();
+    const resumed = wasPaused.current && !room.paused;
+    if (room.paused && (st === PLAYING || st === BUFFERING)) e.pause();
+    if (resumed) e.play();
+    if (!live && (room.paused || resumed || st === PLAYING) && Math.abs(e.time() - pos) > tolerance) e.seek(pos);
     wasPaused.current = room.paused;
-  }, []);
+  }, [engine]);
 
-  // Buat pemutar saat pengguna bergabung, hancurkan saat keluar.
+  // Mulai saat pengguna bergabung, hentikan saat keluar.
   useEffect(() => {
-    if (!joined || !host.current) return;
-    let dead = false;
-    const el = document.createElement("div");
-    host.current.replaceChildren(el);
-    loadApi().then((YT) => {
-      if (dead) return;
-      p.current = new YT.Player(el, {
-        width: "100%", height: "100%",
-        playerVars: { playsinline: 1, controls: 0, rel: 0, disablekb: 1, origin: window.location.origin },
-        events: {
-          onReady: () => { if (dead) return; ready.current = true; p.current.setVolume(latest.current.volume); sync(); },
-          onStateChange: (e) => {
-            if (e.data === ENDED && loaded.current) latest.current.report("ended", loaded.current);
-            if (e.data === PLAYING) { stuck.current = 0; fails.current = 0; played.current = true; setBlocked(false); setRefused(false); setDur(p.current.getDuration() || 0); }
-          },
-          onError: (e) => {
-            if ([2, 100, 101, 150].includes(e.data)) {
-              // Kode 150 dipakai YouTube untuk "video dilarang di-embed" dan juga "login dulu". Kalau browser ini
-              // belum pernah berhasil memutar, atau gagal beruntun, anggap browsernya yang ditolak: jangan lewati
-              // lagu, supaya tombol Sign in di video sempat diklik.
-              fails.current++;
-              if (!played.current || fails.current >= 3) setRefused(true);
-              else latest.current.report("error", loaded.current);
-            }
-            else latest.current.onFail(`Pemutar YouTube bermasalah (kode ${e.data}). Coba muat ulang halaman.`);
-          },
-        },
-      });
-    }).catch((e) => latest.current.onFail(e.message));
-    return () => { dead = true; ready.current = false; loaded.current = null; try { p.current?.destroy(); } catch {} p.current = null; host.current?.replaceChildren(); setBlocked(false); setRefused(false); setDur(0); };
-  }, [joined, host, sync, attempt]);
+    if (!joined) return;
+    engine("audio"); sync();
+    return () => {
+      for (const e of Object.values(engines.current)) e.destroy();
+      engines.current = {}; active.current = null; loaded.current = null;
+      setBlocked(false); setRefused(false); setDur(0);
+    };
+  }, [joined, engine, sync, attempt]);
 
   useEffect(() => { sync(); }, [room, sync]);
-  useEffect(() => { if (ready.current) p.current.setVolume(volume); }, [volume]);
+  useEffect(() => { for (const e of Object.values(engines.current)) e.volume(volume); }, [volume]);
 
-  // Koreksi berkala: samakan posisi, deteksi autoplay yang tertahan, ulangi laporan "habis" yang hilang.
+  // Koreksi berkala: samakan posisi, sambung ulang radio yang macet, ulangi laporan "habis" yang hilang.
   useEffect(() => {
     if (!joined) return;
     const t = setInterval(() => {
-      if (!ready.current || !loaded.current) return;
-      const { room, report } = latest.current, st = p.current.getPlayerState();
-      setDur(p.current.getDuration() || 0);
+      const e = engines.current[active.current], { room, report, clock } = latest.current;
+      if (!e || !loaded.current) return;
+      setDur(e.dur());
       if (room.paused || room.playId !== loaded.current) return;
-      if (st === PLAYING) { stuck.current = 0; sync(3); }
-      else if (st === ENDED) { if (++stuck.current % 3 === 0) report("ended", loaded.current); }
-      else if (st !== BUFFERING && ++stuck.current >= 2) setBlocked(true);
+      const st = e.state(), live = nowPlaying(room)?.live;
+      if (st === PLAYING) { stuck.current = 0; if (clock() - room.startedAt > 60e3) drops.current = 0; sync(3); }
+      else if (st === ENDED) { if (++stuck.current % 3 === 0 && !live) report("ended", loaded.current); }
+      else if (st === BUFFERING) { if (live && active.current === "audio" && ++stuck.current % 6 === 0) e.play(); }
+      else if (++stuck.current >= 3 && !(live && drops.current)) setBlocked(true);
     }, 2500);
     return () => clearInterval(t);
   }, [joined, sync]);
 
-  const unblock = () => { p.current?.playVideo(); setBlocked(false); stuck.current = 0; setTimeout(() => sync(1.2), 600); };
-  // Muat ulang pemutar agar login YouTube yang baru ikut terbaca.
-  const retry = useCallback(() => { fails.current = 0; setRefused(false); setAttempt((n) => n + 1); }, []);
+  const unblock = () => { engines.current[active.current]?.play(); setBlocked(false); stuck.current = 0; setTimeout(() => sync(1.2), 600); };
+  const retry = useCallback(() => { fails.current = 0; setAttempt((n) => n + 1); }, []); // muat ulang agar login YouTube terbaca
   return { dur, blocked, unblock, refused, retry };
 }

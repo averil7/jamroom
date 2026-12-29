@@ -7,7 +7,7 @@ import Radio from "@/components/Radio";
 import { usePlayer } from "@/components/usePlayer";
 import { COMMANDS, parse, parseTime } from "@/lib/commands";
 import { STATIONS } from "@/lib/stations";
-import { fmt, nowPlaying, positionAt } from "@/lib/playback";
+import { audioUrl, fmt, nowPlaying, positionAt } from "@/lib/playback";
 
 const ls = {
   get: (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } },
@@ -29,6 +29,8 @@ export default function Room({ params }) {
   const [tab, setTab] = useState("musik");
   const [q, setQ] = useState("");
   const [found, setFound] = useState(null);
+  const [src, setSrc] = useState("au"); // au = Audius (audio saja), yt = YouTube
+  const [swap, setSwap] = useState(null); // lagu YouTube yang sedang dicarikan versi audionya
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [local, setLocal] = useState([]);
@@ -133,6 +135,7 @@ export default function Room({ params }) {
   if (!room) return <main className="wrap"><p className="lead">Membuka room {code}…</p></main>;
 
   const cur = nowPlaying(room), isDJ = !!token, canControl = !room.locked || isDJ;
+  const isYt = !!cur && !audioUrl(cur);
   const live = !!cur?.live, dur = live ? 0 : realDur || cur?.dur || 0;
   const pos = cur && !live ? Math.min(positionAt(room, now || room.startedAt), dur || Infinity) : 0;
   const shownPos = scrub ?? pos;
@@ -142,28 +145,28 @@ export default function Room({ params }) {
   const join = () => setJoined(true), leave = () => setJoined(false);
   const skip = () => send({ action: "skip", playId: room.playId });
 
-  async function find(text) {
+  async function find(text, from = "au") {
     try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(text)}`), d = await res.json();
+      const res = await fetch(`/api/search?src=${from}&q=${encodeURIComponent(text)}`), d = await res.json();
       return res.ok ? d : { error: d.error };
     } catch { return { error: "Pencarian gagal. Cek koneksimu." }; }
   }
-  async function search(e) {
-    e.preventDefault();
-    if (!q.trim() || loading) return;
-    setLoading(true); setFound(null);
-    setFound(await find(q.trim()));
+  async function search(text, from = src) {
+    if (!text.trim() || loading) return;
+    setLoading(true); setFound(null); setSrc(from);
+    setFound({ ...(await find(text.trim(), from)), q: text.trim(), src: from });
     setLoading(false);
   }
+  // Cari versi audio dari sebuah lagu YouTube, tanpa embel-embel di judulnya.
+  function findAudio(song) {
+    const t = song.title.replace(/[([][^)\]]*[)\]]/g, " ").replace(/\b(official|music|video|lyrics?|audio|mv|hd|4k)\b/gi, " ").replace(/\s+/g, " ").trim();
+    setSwap(song); setTab("musik"); setQ(t); search(t, "au");
+  }
   async function add(items) {
-    if (await send({ action: "add", items })) { setFound(null); setQ(""); }
+    const ok = await send(swap ? { action: "swap", id: swap.id, item: items[0] } : { action: "add", items });
+    if (ok) { setFound(null); setQ(""); setSwap(null); }
   }
   async function station(id) { setBusy(id); await send({ action: "radio", station: id }); setBusy(""); }
-  async function radioLink(link) {
-    const d = await find(link);
-    if (d.error || !d.results.length) return warn(d.error || "Video tidak ditemukan.");
-    send({ action: "radio", item: { ...d.results[0], live: true } });
-  }
   function move(id, to) {
     const list = room.queue.slice(), from = list.findIndex((x) => x.id === id);
     if (!canControl || from < 0 || to < 0 || to >= list.length || from === to) return;
@@ -202,10 +205,11 @@ export default function Room({ params }) {
     const { cmd, arg } = c, n = parseInt(arg, 10), song = room.queue[n - 1];
     const need = (t) => tell(t);
     switch (cmd) {
+      case "yt":
       case "play": {
         if (!arg) return room.paused ? send({ action: "resume" }) : need("Tulis judulnya, contoh: /play dewa 19 kangen");
-        const d = await find(arg);
-        if (d.error || !d.results.length) return tell(d.error || "Tidak ada hasil.");
+        const d = await find(arg, cmd === "yt" ? "yt" : "au");
+        if (d.error || !d.results.length) return tell(d.error || `"${arg}" tidak ada di Audius. Untuk mencari di YouTube: /yt ${arg}`);
         return send({ action: "add", items: d.playlist ? d.results : [d.results[0]] });
       }
       case "skip": return cur ? skip() : need("Tidak ada lagu yang sedang diputar.");
@@ -215,7 +219,6 @@ export default function Room({ params }) {
         return live ? need("Siaran live tidak bisa digeser.") : send({ action: "seek", pos: t });
       }
       case "lofi": {
-        if (/^https?:/.test(arg)) return radioLink(arg);
         const k = arg.toLowerCase(), s = !k ? STATIONS[0] : STATIONS.find((x) => x.id === k || x.name.toLowerCase().includes(k));
         if (/^(off|mati|stop)$/.test(k)) return send({ action: "radioOff" });
         return s ? station(s.id) : need("Stasiun: " + STATIONS.map((x) => x.id).join(", "));
@@ -271,26 +274,24 @@ export default function Room({ params }) {
       </header>
 
       <section className="stage">
-        <div className="video">
-          <div className="yt" ref={host} hidden={!joined} />
-          {!joined && (
-            <div className="gate" style={cur ? { backgroundImage: `linear-gradient(#0009,#000c),url(${cur.thumb})` } : undefined}>
-              <button className="btn" onClick={join}>Gabung dan dengarkan</button>
-            </div>
-          )}
+        <div className={isYt && joined ? "video" : "cover"}>
+          <div className="yt" ref={host} hidden={!isYt || !joined} />
+          {!(isYt && joined) && (cur?.thumb ? <img src={cur.thumb} alt="" /> : <span className={"eq big" + (cur && !room.paused ? " run" : "")} aria-hidden="true"><i /><i /><i /><i /><i /></span>)}
         </div>
         <div className="info">
           <p className="state">{!cur ? "Tidak ada musik" : room.paused ? "Dijeda" : room.radio ? <><span className="dot" />Radio 24/7</> : "Sedang diputar"}</p>
           <h1>{cur ? cur.title : "Antrean kosong"}</h1>
           <p className="empty">
-            {!cur ? "Cari lagu di bawah, atau nyalakan radio lofi." : room.radio ? `Siaran live dari ${room.radio.channel || "YouTube"}` : `Diminta ${cur.by}`}
+            {!cur ? "Cari lagu di bawah, atau nyalakan radio lofi." : room.radio ? `Siaran langsung ${room.radio.channel}` : <>{cur.artist && <a href={cur.link} target="_blank" rel="noopener noreferrer">{cur.artist}</a>}{cur.artist ? " · " : ""}Diminta {cur.by}</>}
           </p>
           {room.locked && !isDJ && room.votes > 0 && <p className="empty">{room.votes} suara untuk melewati lagu ini</p>}
+          {!joined && <button className="btn" onClick={join}>Gabung dan dengarkan</button>}
+          {joined && isYt && !refused && canControl && <button className="ghost flat" onClick={() => findAudio(cur)}>Lagu ini dari YouTube. Cari versi audio</button>}
           {joined && refused && cur && (
             <div className="help" role="alert">
               <b>YouTube menolak pemutaran di browser ini</b>
-              <p>Klik <b>Sign in</b> di dalam video, login, lalu tekan Coba lagi. Matikan VPN jika menyala. Kalau hanya lagu ini yang gagal, lewati saja.</p>
-              <div><button className="btn sm" onClick={retry}>Coba lagi</button><a className="btn alt" href={`https://www.youtube.com/watch?v=${cur.vid}`} target="_blank" rel="noopener noreferrer">Buka di YouTube</a><button className="ghost" onClick={skip}>Lewati</button></div>
+              <p>Lagu ini dari YouTube, yang sekarang meminta login. Ganti ke versi audio supaya tidak perlu login.</p>
+              <div>{canControl && <button className="btn sm" onClick={() => findAudio(cur)}>Cari versi audio</button>}<button className="btn alt" onClick={retry}>Coba lagi</button><button className="ghost" onClick={skip}>Lewati</button></div>
             </div>
           )}
           {joined && blocked && !refused && !room.paused && <button className="btn" onClick={unblock}>Lanjutkan di perangkat ini</button>}
@@ -303,7 +304,7 @@ export default function Room({ params }) {
       </nav>
 
       <aside className={"side" + (tab === "radio" ? " show" : "")}>
-        <Radio room={room} canControl={canControl} busy={busy} onStation={station} onLink={radioLink} onOff={() => send({ action: "radioOff" })} onAuto={(on) => send({ action: "autoRadio", on })} />
+        <Radio room={room} canControl={canControl} busy={busy} onStation={station} onOff={() => send({ action: "radioOff" })} onAuto={(on) => send({ action: "autoRadio", on })} />
         <section className="voice">
           <h2>Mendengarkan · {listeners}</h2>
           <ul>
@@ -315,22 +316,28 @@ export default function Room({ params }) {
       </aside>
 
       <main className={"music" + (tab === "musik" ? " show" : "")}>
-        <form className="search" onSubmit={search}>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Judul lagu, link YouTube, playlist, atau Spotify" aria-label="Cari lagu" />
+        <form className="search" onSubmit={(e) => { e.preventDefault(); setSwap(null); search(q); }}>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={src === "au" ? "Judul lagu, atau link Audius, YouTube, Spotify" : "Judul lagu atau link YouTube"} aria-label="Cari lagu" />
           <button className="btn" disabled={loading}>{loading ? "Mencari…" : "Cari"}</button>
         </form>
+        <div className="srcs" role="group" aria-label="Sumber lagu">
+          <button aria-pressed={src === "au"} onClick={() => (q.trim() ? search(q, "au") : setSrc("au"))}>Audio saja</button>
+          <button aria-pressed={src === "yt"} onClick={() => (q.trim() ? search(q, "yt") : setSrc("yt"))}>YouTube</button>
+          <span className="empty">{src === "au" ? "Dari Audius. Tanpa video, tanpa login." : "Video ikut tampil dan YouTube bisa meminta login."}</span>
+        </div>
         {found && (
           <div className="results">
             <div className="rhead">
-              <span className={found.error ? "err" : "empty"}>{found.error || found.note || (found.playlist ? `${found.playlist} · ${found.results.length} lagu` : `${found.results.length} hasil`)}</span>
+              <span className={found.error ? "err" : "empty"}>{found.error || (swap ? `Pilih pengganti untuk "${swap.title}"` : found.note) || (found.playlist ? `${found.playlist} · ${found.results.length} lagu` : found.results.length ? `${found.results.length} hasil` : `"${found.q}" tidak ditemukan.`)}</span>
               {found.playlist && <button className="btn" onClick={() => add(found.results)}>Tambah semua</button>}
-              <button className="ic" onClick={() => setFound(null)} aria-label="Tutup hasil pencarian">{I.close}</button>
+              {!found.error && !found.results.length && found.src === "au" && !swap && <button className="btn alt" onClick={() => search(found.q, "yt")}>Cari di YouTube</button>}
+              <button className="ic" onClick={() => { setFound(null); setSwap(null); }} aria-label="Tutup hasil pencarian">{I.close}</button>
             </div>
             {found.results?.map((r) => (
               <div className="row" key={r.vid}>
-                <img src={r.thumb} alt="" />
-                <div className="t"><b>{r.title}</b><small>{[r.channel, r.live ? "live" : r.dur ? fmt(r.dur) : ""].filter(Boolean).join(" · ")}</small></div>
-                <button className="btn sm" onClick={() => add([r])}>Tambah</button>
+                <img src={r.thumb || undefined} alt="" />
+                <div className="t"><b title={r.title}>{r.title}</b><small>{[r.channel, r.live ? "live" : r.dur ? fmt(r.dur) : ""].filter(Boolean).join(" · ")}</small></div>
+                <button className="btn sm" onClick={() => add([r])}>{swap ? "Ganti" : "Tambah"}</button>
               </div>
             ))}
           </div>
@@ -352,11 +359,12 @@ export default function Room({ params }) {
                 onDrop={(e) => { e.preventDefault(); if (drag && drag !== s.id) move(drag, i); setDrag(null); setOver(null); }}
                 onDragEnd={() => { setDrag(null); setOver(null); }}>
                 <span className="n">{isCur && !room.radio ? "♪" : i + 1}</span>
-                <img src={s.thumb} alt="" draggable={false} />
-                <div className="t"><b title={s.title}>{s.title}</b><small>{s.bad ? "Tidak bisa diputar · " : isCur && room.radio ? "Menunggu radio selesai · " : ""}{s.by}{s.dur ? ` · ${fmt(s.dur)}` : ""}</small></div>
+                <img src={s.thumb || undefined} alt="" draggable={false} />
+                <div className="t"><b title={s.title}>{s.title}</b><small>{s.bad ? "Tidak bisa diputar · " : isCur && room.radio ? "Menunggu radio selesai · " : ""}{s.src === "au" ? (s.artist ? `${s.artist} · ` : "") : "YouTube · "}{s.by}{s.dur ? ` · ${fmt(s.dur)}` : ""}</small></div>
                 {canControl && (
                   <div className="acts">
                     {(!isCur || room.radio) && <button className="ghost" onClick={() => send({ action: "jump", index: i })}>Putar</button>}
+                    {s.src !== "au" && <button className="ghost" title="Ganti dengan versi audio" onClick={() => findAudio(s)}>Ke audio</button>}
                     {drg && <button className="ic" aria-label={`Naikkan ${s.title}`} disabled={i === 0} onClick={() => move(s.id, i - 1)}>{I.up}</button>}
                     {drg && <button className="ic" aria-label={`Turunkan ${s.title}`} disabled={i === room.queue.length - 1} onClick={() => move(s.id, i + 1)}>{I.down}</button>}
                     <button className="ic" aria-label={`Hapus ${s.title}`} onClick={() => send({ action: "remove", id: s.id })}>{I.close}</button>

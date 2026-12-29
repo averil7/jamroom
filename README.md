@@ -44,10 +44,11 @@ Ketik di kotak chat, diawali `/` atau `!`.
 
 | Perintah | Fungsi |
 | --- | --- |
-| `/play <judul atau link>` | Tambah lagu. Link playlist YouTube menambahkan semua lagunya (hingga sekitar 100) |
+| `/play <judul atau link>` | Tambah lagu sebagai audio, dari Audius |
+| `/yt <judul atau link>` | Tambah lagu dari YouTube. Link playlist menambahkan semua lagunya (hingga sekitar 100) |
 | `/skip` | Lewati lagu. Jika room dikunci, menjadi voting |
 | `/pause`, `/resume`, `/stop` | Jeda, lanjut, hentikan |
-| `/lofi [stasiun atau link]` | Radio 24/7: `lofi`, `sleep`, `jazz`, `hujan`, `asia`, `house`, `piano`, `ambient` |
+| `/lofi [stasiun]` | Radio 24/7: `lofi`, `chillhop`, `hunter`, `hotmix`, `klasik`, `jazzhop`, `jazz`, `tidur`, `vapor` |
 | `/playlist` | Matikan radio, kembali ke posisi lagu terakhir |
 | `/queue`, `/np` | Lihat antrean, lagu sekarang |
 | `/loop off`, `/loop track`, `/loop queue` | Mode ulang |
@@ -59,13 +60,18 @@ Ketik di kotak chat, diawali `/` atau `!`.
 
 Pembuat room otomatis menjadi DJ. DJ bisa mengunci room dan membagikan PIN DJ. Setiap room punya PIN acak sendiri.
 
-## Yang perlu diketahui
+## Sumber musik
 
-- Lagu diputar lewat pemutar resmi YouTube, jadi iklan bisa muncul dan videonya terlihat.
-- Beberapa video musik dilarang diputar di luar YouTube. Video seperti itu dilewati otomatis.
-- Jika semua lagu dan radio gagal, YouTube mungkin menganggap browser itu bot. Klik Sign in di dalam video, login, lalu tekan Coba lagi.
-- Pencarian memakai endpoint internal situs YouTube, bukan API resmi. YouTube bisa mengubah atau membatasinya. Semua kodenya ada di `lib/youtube.js`. Menempel link video tetap jalan karena memakai oEmbed resmi.
-- ID siaran lofi dicari otomatis saat dinyalakan. Daftar stasiun ada di `lib/stations.js`.
+| Sumber | Tampilan | Login |
+| --- | --- | --- |
+| Radio 24/7 (stasiun radio internet) | Audio saja | Tidak perlu |
+| Audius (pencarian bawaan) | Audio saja, lagu penuh | Tidak perlu |
+| YouTube (opsional) | Video wajib tampil | YouTube bisa meminta login |
+
+- Katalog Audius tidak selengkap YouTube. Banyak lagu label besar tidak ada, atau hanya ada versi cover dan remix.
+- YouTube tidak mengizinkan pemutarnya disembunyikan, dan bisa meminta login kapan saja. Keduanya di luar kendali aplikasi ini.
+- Pencarian YouTube memakai endpoint internal situsnya, bukan API resmi, jadi bisa berubah. Kodenya di `lib/youtube.js`.
+- Daftar stasiun ada di `lib/stations.js`. Stasiun yang terputus disambung ulang otomatis, lalu pindah ke stasiun berikutnya.
 
 ## Tes
 
