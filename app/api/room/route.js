@@ -10,5 +10,5 @@ export const POST = route(async () => {
     const room = newRoom();
     if (await store().create(code, room)) return json({ code, token: tokenFor(room, code) });
   }
-  return json({ error: "Gagal membuat kode unik" }, 500);
+  return json({ error: "e.create" }, 500);
 });

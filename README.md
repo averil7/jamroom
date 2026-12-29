@@ -1,84 +1,87 @@
 <div align="center">
 
-<img src="app/icon.png" width="96" alt="Logo Jamroom">
+<img src="app/icon.png" width="96" alt="Jamroom logo">
 
 # Jamroom
 
-**Satu room, satu playlist. Semua orang mendengar lagu yang sama di detik yang sama.**
+**English** · [Bahasa Indonesia](README.id.md)
 
-Putar musik bareng di browser dengan cara pakai seperti bot musik Discord.<br>
-Gratis dan tanpa API key.
+**One room, one playlist. Everyone hears the same song at the same second.**
 
-[![Coba langsung](https://img.shields.io/badge/Coba_langsung-1ED760?style=for-the-badge&logo=vercel&logoColor=black)](https://jamroom-mit.vercel.app)
-[![Pasang di Vercel](https://img.shields.io/badge/Pasang_di_Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Faveril7%2Fjamroom)
+Listen to music together in the browser, with commands like a Discord music bot.<br>
+Free, with no API key.
+
+[![Try it](https://img.shields.io/badge/Try_it-1ED760?style=for-the-badge&logo=vercel&logoColor=black)](https://jamroom-mit.vercel.app)
+[![Deploy to Vercel](https://img.shields.io/badge/Deploy_to_Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Faveril7%2Fjamroom)
 
 ![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-20232A?logo=react&logoColor=61DAFB)
 ![Node.js 20.9+](https://img.shields.io/badge/Node.js-20.9+-339933?logo=nodedotjs&logoColor=white)
-![Tanpa API key](https://img.shields.io/badge/API_key-tidak_perlu-1ED760)
+![No API key](https://img.shields.io/badge/API_key-not_needed-1ED760)
 
 <br>
 
-<img src="docs/room.png" alt="Tampilan room Jamroom: radio di kiri, equalizer dan antrean di tengah, chat di kanan">
+<img src="docs/room.png" alt="A Jamroom room: radio on the left, equalizer and queue in the middle, chat on the right">
 
-<sub>Judul lagu, artis, dan sampul pada semua gambar di halaman ini hanya contoh.</sub>
+<sub>The song titles, artists, and covers in every image on this page are made up.</sub>
 
 </div>
 
-## Fitur
+## Features
 
 <table>
 <tr>
 <td width="50%" valign="top">
 
-### Equalizer yang mengikuti lagu
+### An equalizer that follows the song
 
-<img src="docs/equalizer.gif" alt="Equalizer bergerak mengikuti lagu">
+<img src="docs/equalizer.gif" alt="Equalizer bars moving with the song">
 
-Batangnya membaca frekuensi lagu yang sedang diputar, dari bass sampai treble. Untuk YouTube, animasinya buatan karena data audionya tertutup.
+The bars read the frequencies of the song that is playing, from bass to treble. For YouTube the animation is simulated, because its audio data is closed.
 
 </td>
 <td width="50%" valign="top">
 
-### Radio lofi 24/7
+### 24/7 lofi radio
 
-<img src="docs/radio.png" alt="Radio Chillhop sedang menyala">
+<img src="docs/radio.png" alt="The Chillhop station playing">
 
-Bosan dengan playlist? Pilih satu dari 9 stasiun. Antrean tetap tersimpan dan lanjut dari detik terakhir.
+Bored of the playlist? Pick one of 9 stations. The queue is saved and picks up where it stopped.
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top" align="center">
 
-### Perintah ala bot musik
+### Music bot commands
 
-<img src="docs/perintah.png" width="300" alt="Daftar pilihan perintah muncul saat mengetik garis miring">
+<img src="docs/commands.png" width="300" alt="Command suggestions appear after typing a slash">
 
-Ketik `/` di chat, pilihannya langsung muncul.
+Type `/` in the chat and the options appear.
 
 </td>
 <td width="50%" valign="top" align="center">
 
-### Nyaman di HP
+### Works on phones
 
-<img src="docs/hp.png" width="260" alt="Tampilan Jamroom di layar HP">
+<img src="docs/mobile.png" width="260" alt="Jamroom on a phone screen">
 
-Musik, radio, dan chat dalam satu layar.
+Music, radio, and chat on one screen.
 
 </td>
 </tr>
 </table>
 
-- **Sinkron untuk semua.** Jeda, geser, atau ganti lagu berlaku untuk seluruh room.
-- **Ganti lagu nyaris tanpa jeda.** Lagu berikutnya sudah dimuat sebelum gilirannya tiba.
-- **Tempel link langsung.** Bisa lagu atau playlist YouTube, lagu Spotify, dan Audius.
-- **Mode DJ.** Kunci room supaya hanya DJ yang mengatur musik. Yang lain bisa voting untuk melewati lagu.
-- **Lofi otomatis.** Radio menyala sendiri saat antrean habis.
+- **In sync for everyone.** Pausing, seeking, and changing songs apply to the whole room.
+- **Almost no gap between songs.** The next song is loaded before its turn.
+- **Paste a link.** YouTube songs and playlists, Spotify songs, and Audius all work.
+- **DJ mode.** Lock the room so only DJs control the music. Everyone else can vote to skip.
+- **Automatic lofi.** The radio can start by itself when the queue ends.
+- **Two languages.** Switch between English and Indonesian with the **EN / ID** button. Each person reads the bot's messages in their own language.
 
-## Mulai cepat
+## Quick start
 
-Butuh [Node.js](https://nodejs.org) 20.9 atau lebih baru.
+You need [Node.js](https://nodejs.org) 20.9 or newer.
 
 ```bash
 git clone https://github.com/averil7/jamroom.git
@@ -88,131 +91,134 @@ npm run build
 npm start
 ```
 
-Buka <http://localhost:3000>, buat room, lalu ketik `/lofi`.
+Open <http://localhost:3000>, create a room, then type `/lofi`.
 
-Room tersimpan di folder `.data`, jadi tetap ada setelah server dimatikan. Room yang tidak dipakai 7 hari dihapus.
+Rooms are saved in the `.data` folder, so they survive a restart. A room that goes unused for 7 days is deleted.
 
 <details>
-<summary><b>Mengajak teman dari komputer sendiri</b></summary>
+<summary><b>Invite friends to a room on your own computer</b></summary>
 
 <br>
 
-Pasang [cloudflared](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/), lalu jalankan di terminal kedua:
+Install [cloudflared](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/), then run this in a second terminal:
 
 ```bash
 cloudflared tunnel --url http://localhost:3000
 ```
 
-Bagikan alamat `https://….trycloudflare.com` yang muncul. Tidak perlu akun. Alamatnya berganti setiap dijalankan, dan komputermu harus tetap menyala.
+Share the `https://….trycloudflare.com` address it prints. No account is needed. The address changes every time, and your computer has to stay on.
 
 </details>
 
 <details>
-<summary><b>Memasang di Vercel</b></summary>
+<summary><b>Deploy to Vercel</b></summary>
 
 <br>
 
-Vercel tidak menyimpan data di memori, jadi butuh Redis. Ada paket gratisnya, tetapi perlu akun.
+Vercel doesn't keep data in memory, so you need Redis. There is a free plan, but it requires an account.
 
-1. Klik tombol **Pasang di Vercel** di atas, atau push repo ini ke GitHub lalu Import di Vercel.
-2. Di Vercel, buka **Storage**, tambah **Upstash Redis**, dan hubungkan ke project.
+1. Click **Deploy to Vercel** above, or push this repo to GitHub and import it in Vercel.
+2. In Vercel, open **Storage**, add **Upstash Redis**, and connect it to the project.
 3. Redeploy.
 
-Room dicek tiap 2 detik saat ada orang lain, dan tiap 6 detik saat kamu sendirian, supaya hemat kuota.
+To save quota, a room is checked every 2 seconds when other people are in it, and every 6 seconds when you are alone.
 
 </details>
 
-## Perintah
+## Commands
 
-Ketik di kotak chat, diawali `/` atau `!`.
+Type them in the chat box, starting with `/` or `!`.
 
-| Perintah | Fungsi |
+| Command | What it does |
 | --- | --- |
-| `/play <judul atau link>` | Tambah lagu. Tulis artis dulu, baru judul |
-| `/skip` | Lewati lagu, atau voting jika room dikunci |
-| `/pause` `/resume` `/stop` | Jeda, lanjut, hentikan |
-| `/lofi [stasiun]` | Nyalakan radio 24/7 |
-| `/playlist` | Matikan radio, kembali ke lagu terakhir |
+| `/play <title or link>` | Add a song. Write the artist first, then the title |
+| `/skip` | Skip the song, or vote if the room is locked |
+| `/pause` `/resume` `/stop` | Pause, resume, stop |
+| `/lofi [station]` | Turn on 24/7 radio |
+| `/playlist` | Turn off the radio, back to the last song |
 
 <details>
-<summary><b>Semua perintah</b></summary>
+<summary><b>All commands</b></summary>
 
 <br>
 
-| Perintah | Fungsi |
+| Command | What it does |
 | --- | --- |
-| `/yt <judul atau link>` | Tambah lagu dari YouTube. Centang **Izinkan YouTube** dulu |
-| `/queue` `/np` | Lihat antrean, lagu sekarang |
-| `/loop off` `/loop track` `/loop queue` | Mode ulang |
-| `/seek 1:30` | Lompat ke waktu tertentu |
-| `/jump 3` `/remove 3` `/move 5 2` | Putar, hapus, atau pindahkan lagu |
-| `/shuffle` `/clear` | Acak, kosongkan antrean |
-| `/volume 50` `/join` `/leave` `/help` | Hanya berlaku untuk perangkatmu |
+| `/yt <title or link>` | Add a song from YouTube. Tick **Allow YouTube** first |
+| `/queue` `/np` | Show the queue, show the current song |
+| `/loop off` `/loop track` `/loop queue` | Repeat mode |
+| `/seek 1:30` | Jump to a time |
+| `/jump 3` `/remove 3` `/move 5 2` | Play, remove, or move a song |
+| `/shuffle` `/clear` | Shuffle or clear the queue |
+| `/volume 50` `/join` `/leave` `/help` | Only affect your own device |
 
-Stasiun radio: `lofi`, `chillhop`, `hunter`, `hotmix`, `klasik`, `jazzhop`, `jazz`, `tidur`, `vapor`.
+Radio stations: `lofi`, `chillhop`, `hunter`, `hotmix`, `classic`, `jazzhop`, `cafe`, `sleep`, `vapor`.
 
 </details>
 
-## Sumber musik
+## Music sources
 
-| Sumber | Video | Login |
+| Source | Video | Sign-in |
 | --- | :---: | --- |
-| Radio 24/7 | Tidak | Tidak perlu |
-| [Audius](https://audius.co) (pencarian bawaan) | Tidak | Tidak perlu |
-| YouTube (opsional, bawaan mati) | Tampil kecil | YouTube bisa meminta login |
+| 24/7 radio | No | Not needed |
+| [Audius](https://audius.co) (default search) | No | Not needed |
+| YouTube (optional, off by default) | Small player | YouTube may ask for it |
 
-Lagu YouTube di antrean otomatis diganti ke versi audionya. Kalau tidak ada yang cocok, lagunya dilewati, kecuali **Izinkan YouTube** dicentang.
+YouTube songs in the queue are replaced with an audio version automatically. If there is no match, the song is skipped unless **Allow YouTube** is ticked.
 
 <details>
-<summary><b>Tanya jawab</b></summary>
+<summary><b>Questions and answers</b></summary>
 
 <br>
 
-**Kenapa lagu yang saya cari tidak ada?**<br>
-Katalog Audius tidak selengkap YouTube. Banyak lagu label besar tidak ada, atau hanya ada versi remix dan cover.
+**Why can't I find a song?**<br>
+The Audius catalog is smaller than YouTube's. Many major-label songs are missing, or exist only as remixes and covers.
 
-**Kenapa video YouTube tidak disembunyikan saja?**<br>
-YouTube mewajibkan pemutarnya terlihat, minimal 200 x 200 piksel.
+**Why not just hide the YouTube video?**<br>
+YouTube requires its player to be visible, at least 200 x 200 pixels.
 
-**Sudah login YouTube, kenapa masih diminta login?**<br>
-Firefox memisahkan cookie tiap situs. Klik ikon perisai di kiri alamat, lalu matikan Enhanced Tracking Protection untuk situs Jamroom. Di browser lain, izinkan cookie pihak ketiga.
+**I'm signed in to YouTube. Why does it still ask?**<br>
+Firefox keeps cookies separate for each site. Click the shield icon to the left of the address and turn off Enhanced Tracking Protection for the Jamroom site. In other browsers, allow third-party cookies.
 
-**Kenapa pencarian YouTube tiba-tiba gagal?**<br>
-Pencariannya memakai endpoint internal situs YouTube, bukan API resmi, jadi bisa berubah. Kodenya ada di `lib/youtube.js`.
+**Why did YouTube search suddenly stop working?**<br>
+It uses an internal endpoint of the YouTube site, not an official API, so it can change. The code is in `lib/youtube.js`.
 
 </details>
 
-## Pengaturan
+## Settings
 
-Semuanya opsional. Contohnya ada di [`.env.example`](.env.example).
+All of these are optional, except Redis on Vercel. See [`.env.example`](.env.example).
 
-| Variabel | Kegunaan |
+| Variable | Purpose |
 | --- | --- |
-| `DJ_PIN` | PIN DJ untuk semua room. Bawaannya `123456`, jadi sebaiknya diganti |
-| `ADMIN_PASSWORD` | Kata sandi DJ cadangan |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Penyimpanan Redis, wajib di Vercel |
-| `DATA_DIR` | Folder penyimpanan room. Bawaannya `.data` |
+| `DJ_PIN` | DJ PIN for every room. The default is `123456`, so you should change it |
+| `ADMIN_PASSWORD` | Spare DJ password |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Redis storage, required on Vercel |
+| `DATA_DIR` | Folder where rooms are saved. The default is `.data` |
 
-Pembuat room otomatis menjadi DJ. Orang lain bisa masuk lewat tombol **Jadi DJ** dengan PIN tersebut.
+Whoever creates a room becomes its DJ. Others can use the **Become DJ** button with the PIN.
 
-## Pengembangan
+## Development
 
 ```bash
-npm run dev   # server pengembangan
-npm test      # tes aturan room, perintah, dan pencocokan lagu
+npm run dev   # development server
+npm test      # tests for room rules, commands, song matching, and translations
 ```
 
-| Lokasi | Isi |
+| Location | Contents |
 | --- | --- |
-| `lib/room.js` | Aturan room, dipakai server dan browser |
-| `lib/stations.js` | Daftar stasiun radio |
-| `lib/match.js` | Pencocokan lagu YouTube ke versi audio |
-| `components/usePlayer.js` | Pemutar audio dan YouTube |
-| `components/Equalizer.js` | Animasi equalizer |
+| `lib/room.js` | Room rules, used by the server and the browser |
+| `lib/i18n.js` | Every text in both languages |
+| `lib/stations.js` | Radio stations |
+| `lib/match.js` | Matches YouTube songs to audio versions |
+| `components/usePlayer.js` | Audio and YouTube player |
+| `components/Equalizer.js` | Equalizer animation |
+
+**Adding a language:** open `lib/i18n.js`, then add one entry to `LANGS` and one set of texts to `MSG`. The button appears by itself.
 
 <div align="center">
 <br>
 
-Dibuat oleh [Rayhan (@rayhnr_)](https://www.instagram.com/rayhnr_)
+Made by [Rayhan (@rayhnr_)](https://www.instagram.com/rayhnr_)
 
 </div>

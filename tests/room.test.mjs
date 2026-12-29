@@ -169,3 +169,26 @@ test("tebakan browser sama persis dengan hasil server", () => {
   assert.equal(nextPlayId("abc", "ended"), nextPlayId("abc", "ended")); assert.notEqual(nextPlayId("abc", "jump"), nextPlayId("abc", "jump"));
   room.locked = true; assert.equal(predict(publicRoom(room), { action: "stop" }, { now: 1, admin: false }), null);
 });
+
+test("terjemahan: kedua bahasa punya kunci dan parameter yang sama, dan semua kunci yang dipakai ada", async () => {
+  const { MSG, translate } = await import("../lib/i18n.js");
+  const { COMMANDS } = await import("../lib/commands.js");
+  const { STATIONS } = await import("../lib/stations.js");
+  const { readFileSync, readdirSync, statSync } = await import("node:fs");
+  assert.deepEqual(Object.keys(MSG.id).sort(), Object.keys(MSG.en).sort());
+  const params = (v) => [...new Set([...String(v).matchAll(/\{(\w+)\}|p\.(\w+)/g)].map((m) => m[1] || m[2]))].sort();
+  for (const k in MSG.en) if (typeof MSG.en[k] === "string" && typeof MSG.id[k] === "string") assert.deepEqual(params(MSG.id[k]), params(MSG.en[k]), k);
+  for (const c of COMMANDS) { assert.ok(MSG.en[`cmd.${c.name}`], c.name); if (c.args?.startsWith("arg.")) assert.ok(MSG.en[c.args], c.args); }
+  for (const s of STATIONS) assert.ok(MSG.en[`st.${s.id}`] && MSG.en[`std.${s.id}`], s.id);
+  const files = (d) => readdirSync(d).flatMap((f) => (statSync(`${d}/${f}`).isDirectory() ? files(`${d}/${f}`) : [`${d}/${f}`]));
+  const code = ["app", "components", "lib"].flatMap((d) => files(d)).filter((f) => f.endsWith(".js") && !f.endsWith("i18n.js")).map((f) => readFileSync(f, "utf8")).join("\n");
+  const used = [...code.matchAll(/"((?:home|top|room|now|yt|tab|radio|voice|find|q|row|bar|loop|chat|arg|say|l|e|note|meta)\.[A-Za-z0-9.]+)"/g)].map((m) => m[1]).filter((k) => !/\.(js|css|png)$/.test(k));
+  assert.ok(used.length > 150);
+  for (const k of used) assert.ok(MSG.en[k], k);
+  const literal = new Set(used), dynamic = /^(cmd|st|std|loop|l\.loop|tab|arg)\./;
+  assert.deepEqual(Object.keys(MSG.en).filter((k) => k.includes(".") && !literal.has(k) && !dynamic.test(k)), []);
+  assert.equal(translate("en", "l.radio", { by: "Al", st: "klasik" }), "Al turned on Classic Lofi. The queue is saved and can be resumed.");
+  assert.equal(translate("id", "l.addMany", { by: "Al", n: 3 }), "Al menambahkan 3 lagu ke antrean.");
+  assert.equal(translate("en", "l.addMany", { by: "Al", n: 1 }), "Al added 1 song to the queue.");
+  assert.equal(translate("en", "Teks lama"), "Teks lama");
+});

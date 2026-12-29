@@ -8,16 +8,16 @@ export const POST = route(async (_, { code }, b) => {
   const res = await store().update(code, (room) => {
     if (b.action === "login") {
       const f = room.fails?.until > now ? room.fails : { n: 0, until: now + 5 * 60e3 };
-      if (f.n >= 10) return { status: 429, error: "Terlalu banyak percobaan. Coba lagi 5 menit lagi." };
-      if (!passwordOk(b.password)) { f.n++; room.fails = f; return { status: 401, error: "PIN DJ salah. PIN ada di layar pembuat room, lewat tombol Lihat PIN DJ." }; }
+      if (f.n >= 10) return { status: 429, error: "e.many" };
+      if (!passwordOk(b.password)) { f.n++; room.fails = f; return { status: 401, error: "e.pin" }; }
       delete room.fails;
       return { token: tokenFor(room, code), pin: DJ_PIN };
     }
-    if (!tokenOk(room, code, b.token)) return { status: 403, error: "Kamu bukan DJ di room ini" };
+    if (!tokenOk(room, code, b.token)) return { status: 403, error: "e.notDJ" };
     if (b.action === "pin") return { pin: DJ_PIN };
-    if (b.action !== "lock" && b.action !== "unlock") return { status: 400, error: "Aksi tidak dikenal" };
+    if (b.action !== "lock" && b.action !== "unlock") return { status: 400, error: "e.action" };
     room.locked = b.action === "lock";
-    say(room, room.locked ? `${cleanName(b.by)} mengunci room. Hanya DJ yang mengatur musik; yang lain bisa voting skip.` : `${cleanName(b.by)} membuka kunci room.`, now);
+    say(room, room.locked ? "l.lock" : "l.unlock", { by: cleanName(b.by) }, now);
     return {};
   });
   if (!res) return notFound();

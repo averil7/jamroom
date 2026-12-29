@@ -10,7 +10,7 @@ const loadApi = () => (api ??= new Promise((ok, fail) => {
   window.onYouTubeIframeAPIReady = () => ok(window.YT);
   const s = document.createElement("script");
   s.src = "https://www.youtube.com/iframe_api";
-  s.onerror = () => { api = null; fail(new Error("Pemutar YouTube gagal dimuat. Cek koneksi atau pemblokir iklan.")); };
+  s.onerror = () => { api = null; fail({ key: "e.player" }); };
   document.head.appendChild(s);
 }));
 
@@ -122,10 +122,10 @@ function youtubeEngine(host, on) {
       events: {
         onReady: () => { if (dead) return; ready = true; y.setVolume(vol); if (pending) run(pending); pending = null; },
         onStateChange: (e) => { if (!loaded) return; if (e.data === ENDED) on.ended(); if (e.data === PLAYING) on.playing(); },
-        onError: (e) => [2, 100, 101, 150].includes(e.data) ? on.error() : on.fail(`Pemutar YouTube bermasalah (kode ${e.data}). Coba muat ulang halaman.`),
+        onError: (e) => [2, 100, 101, 150].includes(e.data) ? on.error() : on.fail({ key: "e.playerCode", p: { n: e.data } }),
       },
     });
-  }).catch((e) => on.fail(e.message));
+  }).catch((e) => on.fail(e));
   return {
     load(...x) { ready ? run(x) : (pending = x); },
     play: () => { if (pending) pending[2] = false; else if (ready) y.playVideo(); },

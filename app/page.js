@@ -1,7 +1,10 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { LangSwitch, useLang } from "@/components/lang";
+
 export default function Home() {
+  const { t, tx } = useLang();
   const r = useRouter();
   const [code, setCode] = useState("");
   const [err, setErr] = useState("");
@@ -11,40 +14,41 @@ export default function Home() {
     try {
       const res = await fetch("/api/room", { method: "POST" });
       const d = await res.json();
-      if (!res.ok) throw new Error(d.error);
+      if (!res.ok) return setErr({ key: d.error, p: d.p }), setBusy(false);
       try { localStorage.setItem(`jr-dj-${d.code}`, d.token); } catch {}
       r.push(`/room/${d.code}`);
-    } catch (e) { setErr(e.message || "Gagal membuat room"); setBusy(false); }
+    } catch { setErr("e.net"); setBusy(false); }
   }
   async function join(e) {
     e.preventDefault(); setErr("");
     const c = code.trim().toUpperCase();
     try {
       const res = await fetch(`/api/room/${c}`);
-      if (!res.ok) return setErr("Room tidak ditemukan. Cek lagi kodenya.");
+      if (!res.ok) return setErr("e.noRoom");
       r.push(`/room/${c}`);
-    } catch { setErr("Tidak bisa menghubungi server. Cek koneksimu."); }
+    } catch { setErr("e.net"); }
   }
   return (
     <main className="wrap">
+      <div className="homebar"><LangSwitch /></div>
       <section className="hero">
-        <h1>Satu room,<br />satu playlist.</h1>
-        <p className="lead">Buat room, bagikan kodenya, lalu dengarkan lagu yang sama di detik yang sama. Atur dengan perintah seperti /play dan /skip, atau nyalakan radio lofi 24/7.</p>
+        <h1>{t("home.h1a")}<br />{t("home.h1b")}</h1>
+        <p className="lead">{t("home.lead")}</p>
       </section>
       <div className="panels">
         <div className="panel">
-          <h2>Buat room baru</h2>
-          <p className="empty">Kamu menjadi DJ dan mendapat kode untuk dibagikan.</p>
-          <button className="btn" onClick={create} disabled={busy}>{busy ? "Membuat…" : "Buat room"}</button>
+          <h2>{t("home.new")}</h2>
+          <p className="empty">{t("home.newHint")}</p>
+          <button className="btn" onClick={create} disabled={busy}>{t(busy ? "home.creating" : "home.create")}</button>
         </div>
         <form className="panel" onSubmit={join}>
-          <h2>Gabung dengan kode</h2>
-          <input value={code} onChange={(e) => setCode(e.target.value.replace(/[^a-zA-Z0-9]/g, "").slice(0, 6).toUpperCase())} placeholder="Contoh: K7M2QX" aria-label="Kode room" />
-          <button className="btn" disabled={code.length !== 6}>Gabung room</button>
+          <h2>{t("home.joinT")}</h2>
+          <input value={code} onChange={(e) => setCode(e.target.value.replace(/[^a-zA-Z0-9]/g, "").slice(0, 6).toUpperCase())} placeholder={t("home.ex")} aria-label={t("home.code")} />
+          <button className="btn" disabled={code.length !== 6}>{t("home.join")}</button>
         </form>
       </div>
-      {err && <p className="err" role="alert">{err}</p>}
-      <p className="credit">Dibuat oleh <a href="https://www.instagram.com/rayhnr_" target="_blank" rel="noopener noreferrer">Rayhan (@rayhnr_)</a></p>
+      {err && <p className="err" role="alert">{tx(err)}</p>}
+      <p className="credit">{t("home.by")} <a href="https://www.instagram.com/rayhnr_" target="_blank" rel="noopener noreferrer">Rayhan (@rayhnr_)</a></p>
     </main>
   );
 }

@@ -123,3 +123,6 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radiu
   .bar{flex-wrap:wrap;gap:6px 12px;padding:8px 12px}.btns{order:2;flex:1;justify-content:center}.seek{order:1;flex:1 0 100%}.vol{display:none}
   .acts .ghost{padding:6px 4px}.acts .ic:not(:last-child){display:none}.qhead input{max-width:120px}
 }
+
+.lang{display:flex;background:#0000004d;border:1px solid #ffffff2e;border-radius:999px;padding:2px;flex:none}.lang button{background:none;border:0;color:var(--muted);font-size:.8rem;font-weight:700;padding:3px 10px;border-radius:999px;cursor:pointer}.lang button:hover{color:#fff}.lang button[aria-pressed=true]{background:#fff;color:#000}
+.homebar{display:flex;justify-content:flex-end}

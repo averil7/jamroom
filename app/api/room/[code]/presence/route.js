@@ -5,7 +5,7 @@ import { route, json, notFound, cleanName, cleanId } from "@/lib/http";
 // Detak kehadiran: siapa yang ada di room dan siapa yang sedang mendengarkan.
 export const POST = route(async (_, { code }, b) => {
   const me = cleanId(b.me);
-  if (!me) return json({ error: "ID tidak valid" }, 400);
+  if (!me) return json({ error: "e.id" }, 400);
   const room = await store().get(code);
   if (!room) return notFound();
   const now = Date.now();

@@ -72,6 +72,6 @@ export const POST = route(async (_, { code }, b) => {
     apply(room, b, { now: Date.now(), by: cleanName(b.by), member: cleanId(b.me) || "anon", admin: tokenOk(room, code, b.admin), listeners, station: stationFor(room, b) }));
   if (!res) return notFound();
   const body = { room: publicRoom(res.room), now: Date.now() };
-  if (res.out.error) return json({ ...body, error: res.out.error }, res.out.error === "locked" ? 403 : 400);
+  if (res.out.error) return json({ ...body, error: res.out.error, p: res.out.p }, res.out.error === "locked" ? 403 : 400);
   return json(body);
 });

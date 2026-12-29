@@ -1,10 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useLang } from "@/components/lang";
 import { COMMANDS } from "@/lib/commands";
 
-const jam = (t) => new Date(t).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+const clockOf = (ms, lang) => new Date(ms).toLocaleTimeString(lang === "id" ? "id-ID" : "en-GB", { hour: "2-digit", minute: "2-digit" });
 
 export default function Chat({ log, local, onSubmit }) {
+  const { lang, t } = useLang();
   const [text, setText] = useState("");
   const [sel, setSel] = useState(0);
   const box = useRef(null), input = useRef(null), atEnd = useRef(true);
@@ -17,9 +19,9 @@ export default function Chat({ log, local, onSubmit }) {
   const choose = (c) => { setText(`/${c.name}${c.args ? " " : ""}`); setSel(0); input.current?.focus(); };
   function submit(e) {
     e?.preventDefault();
-    const t = text.trim();
-    if (!t) return;
-    atEnd.current = true; setText(""); setSel(0); onSubmit(t);
+    const msg = text.trim();
+    if (!msg) return;
+    atEnd.current = true; setText(""); setSel(0); onSubmit(msg);
   }
   function key(e) {
     if (!hints.length) return;
@@ -31,28 +33,28 @@ export default function Chat({ log, local, onSubmit }) {
   }
   return (
     <>
-      <h2>Chat dan perintah</h2>
+      <h2>{t("chat.title")}</h2>
       <div className="log" ref={box} role="log" aria-live="polite" onScroll={(e) => { const b = e.currentTarget; atEnd.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40; }}>
-        {items.length === 0 && <p className="empty">Ketik <b>/play</b> judul lagu, atau <b>/lofi</b> untuk radio 24/7. Pesan biasa terkirim sebagai chat.</p>}
+        {items.length === 0 && <p className="empty">{t("chat.a")} <b>/play</b> {t("chat.b")} <b>/lofi</b> {t("chat.c")}</p>}
         {items.map((x) => (
           <div className={"msg" + (x.bot ? " bot" : "") + (x.local ? " local" : "")} key={x.id}>
-            <div className="who"><b>{x.bot ? "Jamroom" : x.by}</b>{x.bot && <span className="tag">bot</span>}<time>{jam(x.t)}</time></div>
-            <div className="txt">{x.text}</div>
-            {x.local && <small>Hanya kamu yang melihat ini</small>}
+            <div className="who"><b>{x.bot ? "Jamroom" : x.by}</b>{x.bot && <span className="tag">bot</span>}<time>{clockOf(x.t, lang)}</time></div>
+            <div className="txt">{x.k ? t(x.k, x.p) : x.text}</div>
+            {x.local && <small>{t("chat.only")}</small>}
           </div>
         ))}
       </div>
       <form className="say" onSubmit={submit}>
         {hints.length > 0 && (
-          <ul className="hints" role="listbox" aria-label="Pilihan perintah">
+          <ul className="hints" role="listbox" aria-label={t("chat.opts")}>
             {hints.map((c, i) => (
               <li key={c.name} role="option" aria-selected={i === sel} className={i === sel ? "on" : ""} onMouseEnter={() => setSel(i)} onMouseDown={(e) => { e.preventDefault(); choose(c); }}>
-                <b>/{c.name}</b> {c.args && <i>{c.args}</i>}<span>{c.help}</span>
+                <b>/{c.name}</b> {c.args && <i>{t(c.args)}</i>}<span>{t(`cmd.${c.name}`)}</span>
               </li>
             ))}
           </ul>
         )}
-        <input ref={input} value={text} maxLength={300} onChange={(e) => { setText(e.target.value); setSel(0); }} onKeyDown={key} placeholder="Tulis pesan atau /perintah" aria-label="Tulis pesan atau perintah" autoComplete="off" />
+        <input ref={input} value={text} maxLength={300} onChange={(e) => { setText(e.target.value); setSel(0); }} onKeyDown={key} placeholder={t("chat.ph")} aria-label={t("chat.label")} autoComplete="off" />
       </form>
     </>
   );
