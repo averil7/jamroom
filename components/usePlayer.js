@@ -15,29 +15,76 @@ const loadApi = () => (api ??= new Promise((ok, fail) => {
 }));
 
 // Dua mesin pemutar dengan antarmuka yang sama: <audio> untuk radio dan Audius, iframe resmi untuk YouTube.
+// Elemen "rich" dilewatkan ke Web Audio supaya equalizer bisa membaca frekuensinya. Itu hanya boleh jika server
+// audionya mengizinkan (CORS); kalau tidak, lagu diputar lewat elemen biasa tanpa data equalizer.
 function audioEngine(on) {
-  const a = new Audio();
-  a.preload = "auto";
-  let url = "", live = false, dead = false;
-  const play = () => a.play().catch((e) => { if (!dead && e.name === "NotAllowedError") on.blocked(); });
-  a.onplaying = () => on.playing();
-  a.onended = () => url && on.ended();
-  a.onerror = () => url && !dead && on.error();
+  const plain = new Audio(), noCors = new Set();
+  let rich = null, ctx = null, an = null, gain = null, bins = null;
+  // iOS menghentikan Web Audio saat layar terkunci, jadi di sana tetap memakai elemen biasa.
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  try {
+    if (!ios && window.AudioContext) {
+      ctx = new AudioContext(); an = ctx.createAnalyser(); gain = ctx.createGain();
+      an.fftSize = 2048; an.smoothingTimeConstant = 0.72; bins = new Uint8Array(an.frequencyBinCount);
+      rich = new Audio(); rich.crossOrigin = "anonymous";
+      ctx.createMediaElementSource(rich).connect(an).connect(gain).connect(ctx.destination);
+    }
+  } catch { rich = null; }
+
+  let a = plain, url = "", live = false, dead = false, from = 0;
   const start = (pos) => {
-    a.src = url;
-    if (pos) a.addEventListener("loadedmetadata", () => { a.currentTime = pos; }, { once: true });
+    from = pos; a.src = url;
+    const el = a;
+    if (pos) el.addEventListener("loadedmetadata", () => { el.currentTime = pos; }, { once: true });
   };
+  const clear = (el) => { el.pause(); el.removeAttribute("src"); el.load(); };
+  const toPlain = () => {
+    const pos = live ? 0 : a.currentTime || from;
+    noCors.add(url); clear(rich); a = plain; start(pos); play();
+  };
+  const play = () => {
+    if (a === rich) {
+      ctx.resume().catch(() => {});
+      const u = url;
+      setTimeout(() => { if (!dead && a === rich && url === u && !a.paused && ctx.state !== "running") toPlain(); }, 1500);
+    }
+    const el = a;
+    return el.play().catch((e) => { if (!dead && el === a && e.name === "NotAllowedError") on.blocked(); });
+  };
+  for (const el of [plain, rich]) {
+    if (!el) continue;
+    el.preload = "auto";
+    el.onplaying = () => el === a && on.playing();
+    el.onended = () => el === a && url && on.ended();
+    el.onerror = () => { if (el !== a || !url || dead) return; el === rich && !noCors.has(url) ? toPlain() : on.error(); };
+  }
   return {
-    load(cur, pos, paused) { url = audioUrl(cur); live = cur.live; start(live ? 0 : pos); if (!paused) play(); },
+    load(cur, pos, paused) {
+      if (url) { url = ""; clear(a); }
+      url = audioUrl(cur); live = cur.live; a = rich && !noCors.has(url) ? rich : plain;
+      start(live ? 0 : pos); if (!paused) play();
+    },
     play() { if (live) start(0); play(); }, // siaran live dimulai lagi dari detik sekarang
     pause: () => a.pause(),
     seek: (t) => { a.currentTime = t; },
     time: () => a.currentTime,
     dur: () => (Number.isFinite(a.duration) ? a.duration : 0),
     state: () => (a.ended ? ENDED : a.paused ? PAUSED : a.readyState < 3 ? BUFFERING : PLAYING),
-    volume: (v) => { a.volume = v / 100; },
-    stop() { url = ""; a.pause(); a.removeAttribute("src"); a.load(); },
-    destroy() { dead = true; this.stop(); },
+    volume: (v) => { plain.volume = v / 100; if (gain) gain.gain.value = v / 100; },
+    // Kekuatan n pita frekuensi (0 sampai 1), dari bass ke treble.
+    levels(n) {
+      if (a !== rich || ctx.state !== "running") return null;
+      an.getByteFrequencyData(bins);
+      const hz = ctx.sampleRate / an.fftSize, out = [];
+      for (let i = 0; i < n; i++) {
+        const lo = Math.floor((45 * Math.pow(12000 / 45, i / n)) / hz), hi = Math.max(lo + 1, Math.floor((45 * Math.pow(12000 / 45, (i + 1) / n)) / hz));
+        let top = 0; for (let k = lo; k < hi && k < bins.length; k++) top = Math.max(top, bins[k]);
+        out.push(Math.pow(top / 255, 1.6) * (0.8 + (0.35 * i) / n));
+      }
+      return out;
+    },
+    stop() { url = ""; clear(a); },
+    destroy() { dead = true; this.stop(); ctx?.close().catch(() => {}); },
   };
 }
 function youtubeEngine(host, on) {
@@ -170,5 +217,6 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
 
   const unblock = () => { engines.current[active.current]?.play(); setBlocked(false); stuck.current = 0; setTimeout(() => sync(1.2), 600); };
   const retry = useCallback(() => { fails.current = 0; setAttempt((n) => n + 1); }, []); // muat ulang agar login YouTube terbaca
-  return { dur, blocked, unblock, refused, retry, ytOk };
+  const levels = useCallback((n) => engines.current[active.current]?.levels?.(n) || null, []);
+  return { dur, blocked, unblock, refused, retry, ytOk, levels };
 }

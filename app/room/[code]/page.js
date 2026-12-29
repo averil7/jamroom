@@ -3,6 +3,7 @@ import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { I } from "@/components/icons";
 import Chat from "@/components/Chat";
+import Equalizer from "@/components/Equalizer";
 import Radio from "@/components/Radio";
 import { usePlayer } from "@/components/usePlayer";
 import { COMMANDS, parse, parseTime } from "@/lib/commands";
@@ -143,7 +144,7 @@ export default function Room({ params }) {
   }, [left > 0, call]); // eslint-disable-line
 
   const report = useCallback((action, playId) => { if (R.current.room?.playId === playId) send({ action, playId }); }, [send]);
-  const { dur: realDur, blocked, unblock, refused, retry, ytOk } = usePlayer({ host, room, joined, clock, volume: muted ? 0 : vol, report, onFail: warn });
+  const { dur: realDur, blocked, unblock, refused, retry, ytOk, levels } = usePlayer({ host, room, joined, clock, volume: muted ? 0 : vol, report, onFail: warn });
 
   // Setelah kembali dari halaman login, coba putar lagi dengan sendirinya.
   const loginAt = useRef(0);
@@ -277,7 +278,7 @@ export default function Room({ params }) {
   const shown = room.queue.map((s, i) => ({ s, i })).filter(({ s }) => !kw || s.title.toLowerCase().includes(kw) || s.by?.toLowerCase().includes(kw));
 
   return (
-    <div className="app">
+    <div className={"app" + (isYt && joined && !refused ? " docked" : "")}>
       <header className="top">
         <Link href="/" className="brand">Jamroom</Link>
         <button className="code" onClick={copy} title="Klik untuk menyalin link room">{code}</button>
@@ -301,10 +302,14 @@ export default function Room({ params }) {
       </header>
 
       <section className="stage">
-        <div className={isYt && joined ? "video" + (refused ? " wide" : "") : "cover"}>
-          <div className="yt" ref={host} hidden={!isYt || !joined} />
-          {!(isYt && joined) && (cur?.thumb ? <img key={cur.thumb} onError={noImg} src={cur.thumb} alt="" /> : <span className={"eq big" + (cur && !room.paused ? " run" : "")} aria-hidden="true"><i /><i /><i /><i /><i /></span>)}
-        </div>
+        {/* YouTube mewajibkan pemutarnya terlihat, minimal 200x200. Letaknya di pojok; panggung utama milik equalizer. */}
+        <div className={"video" + (refused ? " wide" : " dock")} hidden={!isYt || !joined}><div className="yt" ref={host} /></div>
+        {!(isYt && joined && refused) && (
+          <div className="viz">
+            {cur?.thumb && <img key={cur.thumb} onError={noImg} src={cur.thumb} alt="" />}
+            <Equalizer levels={levels} playing={joined && !!cur && !room.paused && !seekingAudio && !blocked} seed={cur?.vid || cur?.id || ""} />
+          </div>
+        )}
         <div className="info">
           <p className="state">{!cur ? "Tidak ada musik" : seekingAudio ? "Mencari versi audio…" : room.paused ? "Dijeda" : room.radio ? <><span className="dot" />Radio 24/7</> : "Sedang diputar"}</p>
           <h1>{cur ? cur.title : "Antrean kosong"}</h1>
@@ -362,7 +367,7 @@ export default function Room({ params }) {
         <div className="srcs" role="group" aria-label="Sumber lagu">
           {!room.audioOnly && <button aria-pressed={src === "au"} onClick={() => (q.trim() ? search(q, "au") : setSrc("au"))}>Audio saja</button>}
           {!room.audioOnly && <button aria-pressed={src === "yt"} onClick={() => (q.trim() ? search(q, "yt") : setSrc("yt"))}>YouTube</button>}
-          <label><input type="checkbox" checked={!room.audioOnly} disabled={!canControl} onChange={(e) => allowYt(e.target.checked)} /> Izinkan YouTube (kotak video kecil tampil)</label>
+          <label><input type="checkbox" checked={!room.audioOnly} disabled={!canControl} onChange={(e) => allowYt(e.target.checked)} /> Izinkan YouTube (pemutar kecil di pojok)</label>
           {!room.audioOnly && needLogin && <button onClick={loginYt}>Login YouTube</button>}
         </div>
         {found && (
