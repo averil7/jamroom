@@ -63,7 +63,7 @@ Pembuat room otomatis menjadi DJ. DJ bisa mengunci room dan membagikan PIN DJ. S
 
 - Lagu diputar lewat pemutar resmi YouTube, jadi iklan bisa muncul dan videonya terlihat.
 - Beberapa video musik dilarang diputar di luar YouTube. Video seperti itu dilewati otomatis.
-- Jika semua lagu dan radio gagal, YouTube mungkin menganggap browser itu bot. Login ke youtube.com di browser yang sama, lalu muat ulang Jamroom.
+- Jika semua lagu dan radio gagal, YouTube mungkin menganggap browser itu bot. Klik Sign in di dalam video, login, lalu tekan Coba lagi.
 - Pencarian memakai endpoint internal situs YouTube, bukan API resmi. YouTube bisa mengubah atau membatasinya. Semua kodenya ada di `lib/youtube.js`. Menempel link video tetap jalan karena memakai oEmbed resmi.
 - ID siaran lofi dicari otomatis saat dinyalakan. Daftar stasiun ada di `lib/stations.js`.
 

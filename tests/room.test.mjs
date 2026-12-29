@@ -39,6 +39,7 @@ test("gagal di satu perangkat tidak melompati lagu orang lain", () => {
   const { room, act } = setup();
   act("error", { playId: room.playId }, { listeners: 3 }); act("error", { playId: room.playId }, { listeners: 3 });
   assert.equal(room.current, 0);
+  assert.equal(publicRoom(room).claimable, false); assert.equal(publicRoom(normalize({ queue: [], current: 0 })).claimable, true);
   act("error", { playId: room.playId }, { listeners: 3, member: "bbbbbb" }); assert.equal(room.current, 1);
 });
 test("perangkat yang ditolak YouTube tidak menghabiskan antrean atau memutar stasiun tanpa henti", () => {

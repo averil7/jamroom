@@ -9,8 +9,15 @@ export const POST = route(async (_, { code }, b) => {
     if (b.action === "login") {
       const f = room.fails?.until > now ? room.fails : { n: 0, until: now + 5 * 60e3 };
       if (f.n >= 10) return { status: 429, error: "Terlalu banyak percobaan. Coba lagi 5 menit lagi." };
-      if (!passwordOk(room, b.password)) { f.n++; room.fails = f; return { status: 401, error: "PIN DJ salah" }; }
+      if (!passwordOk(room, b.password)) { f.n++; room.fails = f; return { status: 401, error: "PIN DJ salah. PIN ada di layar pembuat room, lewat tombol Lihat PIN DJ." }; }
       delete room.fails;
+      return { token: tokenFor(room, code), pin: room.pin };
+    }
+    // Room dari versi lama tidak punya pemilik. Orang pertama yang menekan "Jadi DJ" menjadi DJ-nya.
+    if (b.action === "claim") {
+      if (room.owned || room.locked) return { status: 403, error: "Room ini sudah punya DJ. Minta PIN-nya ke pembuat room." };
+      room.owned = true;
+      say(room, `${cleanName(b.by)} menjadi DJ room ini.`, now);
       return { token: tokenFor(room, code), pin: room.pin };
     }
     if (!tokenOk(room, code, b.token)) return { status: 403, error: "Kamu bukan DJ di room ini" };

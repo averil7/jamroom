@@ -127,7 +127,7 @@ export default function Room({ params }) {
   useEffect(() => { const t = setInterval(() => setNow(clock()), 500); return () => clearInterval(t); }, [clock]);
 
   const report = useCallback((action, playId) => { if (R.current.room?.playId === playId) send({ action, playId }); }, [send]);
-  const { dur: realDur, blocked, unblock } = usePlayer({ host, room, joined, clock, volume: muted ? 0 : vol, report, onFail: warn });
+  const { dur: realDur, blocked, unblock, refused, retry } = usePlayer({ host, room, joined, clock, volume: muted ? 0 : vol, report, onFail: warn });
 
   if (missing) return <main className="wrap"><h1>Room tidak bisa dibuka</h1><p className="lead">{missing}</p><Link className="btn" href="/">Kembali ke beranda</Link></main>;
   if (!room) return <main className="wrap"><p className="lead">Membuka room {code}…</p></main>;
@@ -182,6 +182,11 @@ export default function Room({ params }) {
     if (!d.ok) return warn(d.error);
     ls.set(`jr-dj-${code}`, d.token); setToken(d.token); setPin(d.pin); setPw(""); setDjOpen(false);
   }
+  const claimDJ = async () => {
+    const d = await call("/admin", { action: "claim", by: name });
+    if (!d.ok) return warn(d.error);
+    ls.set(`jr-dj-${code}`, d.token); setToken(d.token); setPin(d.pin);
+  };
   const dropDJ = () => { ls.set(`jr-dj-${code}`, ""); setToken(""); setPin(""); };
   async function djCall(action) {
     const d = await call("/admin", { action, token, by: name });
@@ -257,11 +262,11 @@ export default function Room({ params }) {
             </>
           ) : djOpen ? (
             <form onSubmit={djLogin}>
-              <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="PIN DJ" aria-label="PIN DJ" autoFocus />
+              <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="PIN DJ" title="PIN ada di layar pembuat room, tombol Lihat PIN DJ" aria-label="PIN DJ" autoFocus />
               <button className="btn" disabled={!pw}>Masuk</button>
               <button type="button" className="ghost" onClick={() => setDjOpen(false)}>Batal</button>
             </form>
-          ) : <button className="btn alt" onClick={() => setDjOpen(true)}>Jadi DJ</button>}
+          ) : <button className="btn alt" onClick={() => (room.claimable ? claimDJ() : setDjOpen(true))}>Jadi DJ</button>}
         </div>
       </header>
 
@@ -281,7 +286,14 @@ export default function Room({ params }) {
             {!cur ? "Cari lagu di bawah, atau nyalakan radio lofi." : room.radio ? `Siaran live dari ${room.radio.channel || "YouTube"}` : `Diminta ${cur.by}`}
           </p>
           {room.locked && !isDJ && room.votes > 0 && <p className="empty">{room.votes} suara untuk melewati lagu ini</p>}
-          {joined && blocked && !room.paused && <button className="btn" onClick={unblock}>Lanjutkan di perangkat ini</button>}
+          {joined && refused && cur && (
+            <div className="help" role="alert">
+              <b>YouTube menolak pemutaran di browser ini</b>
+              <p>Klik <b>Sign in</b> di dalam video, login, lalu tekan Coba lagi. Matikan VPN jika menyala. Kalau hanya lagu ini yang gagal, lewati saja.</p>
+              <div><button className="btn sm" onClick={retry}>Coba lagi</button><a className="btn alt" href={`https://www.youtube.com/watch?v=${cur.vid}`} target="_blank" rel="noopener noreferrer">Buka di YouTube</a><button className="ghost" onClick={skip}>Lewati</button></div>
+            </div>
+          )}
+          {joined && blocked && !refused && !room.paused && <button className="btn" onClick={unblock}>Lanjutkan di perangkat ini</button>}
           {room.radio && canControl && <button className="btn alt" onClick={() => send({ action: "radioOff" })}>Kembali ke playlist</button>}
         </div>
       </section>

@@ -19,8 +19,12 @@ const PLAYING = 1, ENDED = 0, PAUSED = 2, BUFFERING = 3;
  */
 export function usePlayer({ host, room, joined, clock, volume, report, onFail }) {
   const p = useRef(null), ready = useRef(false), loaded = useRef(null), wasPaused = useRef(false), stuck = useRef(0);
+  const played = useRef(false), fails = useRef(0);
   const [dur, setDur] = useState(0);
   const [blocked, setBlocked] = useState(false); // browser menahan autoplay, atau pengguna menjeda videonya sendiri
+  // YouTube menolak browser ini (biasanya meminta login), bukan videonya yang rusak.
+  const [refused, setRefused] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const latest = useRef({});
   latest.current = { room, clock, volume, report, onFail };
 
@@ -30,7 +34,7 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
     if (!cur) { if (loaded.current) { y.stopVideo(); loaded.current = null; setDur(0); } return; }
     const pos = positionAt(room, clock());
     if (loaded.current !== room.playId) {
-      loaded.current = room.playId; stuck.current = 0; setDur(0); setBlocked(false);
+      loaded.current = room.playId; stuck.current = 0; setDur(0); setBlocked(false); setRefused(false);
       const opt = { videoId: cur.vid, ...(cur.live || pos < 3 ? {} : { startSeconds: pos }) };
       room.paused ? y.cueVideoById(opt) : y.loadVideoById(opt);
       wasPaused.current = room.paused;
@@ -61,17 +65,24 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
           onReady: () => { if (dead) return; ready.current = true; p.current.setVolume(latest.current.volume); sync(); },
           onStateChange: (e) => {
             if (e.data === ENDED && loaded.current) latest.current.report("ended", loaded.current);
-            if (e.data === PLAYING) { stuck.current = 0; setBlocked(false); setDur(p.current.getDuration() || 0); }
+            if (e.data === PLAYING) { stuck.current = 0; fails.current = 0; played.current = true; setBlocked(false); setRefused(false); setDur(p.current.getDuration() || 0); }
           },
           onError: (e) => {
-            if ([2, 100, 101, 150].includes(e.data)) { latest.current.onFail("YouTube menolak memutar video ini di browsermu. Kalau semua lagu gagal, login ke youtube.com di browser ini, lalu muat ulang halaman."); latest.current.report("error", loaded.current); }
+            if ([2, 100, 101, 150].includes(e.data)) {
+              // Kode 150 dipakai YouTube untuk "video dilarang di-embed" dan juga "login dulu". Kalau browser ini
+              // belum pernah berhasil memutar, atau gagal beruntun, anggap browsernya yang ditolak: jangan lewati
+              // lagu, supaya tombol Sign in di video sempat diklik.
+              fails.current++;
+              if (!played.current || fails.current >= 3) setRefused(true);
+              else latest.current.report("error", loaded.current);
+            }
             else latest.current.onFail(`Pemutar YouTube bermasalah (kode ${e.data}). Coba muat ulang halaman.`);
           },
         },
       });
     }).catch((e) => latest.current.onFail(e.message));
-    return () => { dead = true; ready.current = false; loaded.current = null; try { p.current?.destroy(); } catch {} p.current = null; host.current?.replaceChildren(); setBlocked(false); setDur(0); };
-  }, [joined, host, sync]);
+    return () => { dead = true; ready.current = false; loaded.current = null; try { p.current?.destroy(); } catch {} p.current = null; host.current?.replaceChildren(); setBlocked(false); setRefused(false); setDur(0); };
+  }, [joined, host, sync, attempt]);
 
   useEffect(() => { sync(); }, [room, sync]);
   useEffect(() => { if (ready.current) p.current.setVolume(volume); }, [volume]);
@@ -92,5 +103,7 @@ export function usePlayer({ host, room, joined, clock, volume, report, onFail })
   }, [joined, sync]);
 
   const unblock = () => { p.current?.playVideo(); setBlocked(false); stuck.current = 0; setTimeout(() => sync(1.2), 600); };
-  return { dur, blocked, unblock };
+  // Muat ulang pemutar agar login YouTube yang baru ikut terbaca.
+  const retry = useCallback(() => { fails.current = 0; setRefused(false); setAttempt((n) => n + 1); }, []);
+  return { dur, blocked, unblock, refused, retry };
 }
